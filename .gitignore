@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Env
+.env
+.env.local
+
+# Build outputs
+bin/
+dist/
+apps/web/dist/
+apps/api/cmd/server/webdist/
+
+# Logs & OS
+*.log
+.DS_Store
+
+.dump

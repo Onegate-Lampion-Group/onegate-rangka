@@ -1,0 +1,13 @@
+{
+  "name": "@rangka/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "generate:ts": "openapi-typescript openapi.yaml -o generated/schema.d.ts",
+    "generate:go": "oapi-codegen -config oapi-codegen.yaml openapi.yaml",
+    "generate": "pnpm run generate:ts && pnpm run generate:go"
+  },
+  "devDependencies": {
+    "openapi-typescript": "^7.6.1"
+  }
+}

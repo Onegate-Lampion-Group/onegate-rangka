@@ -1,0 +1,434 @@
+openapi: 3.1.0
+info:
+  title: Rangka API
+  version: 0.1.0
+  description: API untuk Platform Task Management & Engineering Documentation Rangka
+servers:
+  - url: http://localhost:8080
+paths:
+  /healthz:
+    get:
+      summary: Health check
+      operationId: getHealthz
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+  /api/v1/auth/register:
+    post:
+      summary: Register user
+      operationId: registerUser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+  /api/v1/auth/login:
+    post:
+      summary: Login user
+      operationId: loginUser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+  /api/v1/auth/logout:
+    post:
+      summary: Logout user
+      operationId: logoutUser
+      responses:
+        '204':
+          description: No Content
+  /api/v1/auth/me:
+    get:
+      summary: Get current user
+      operationId: getCurrentUser
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+  /api/v1/workspaces:
+    get:
+      summary: List workspaces
+      operationId: listWorkspaces
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Workspace'
+    post:
+      summary: Create workspace
+      operationId: createWorkspace
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateWorkspaceRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Workspace'
+  /api/v1/workspaces/{workspaceId}/projects:
+    get:
+      summary: List projects in workspace
+      operationId: listProjects
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Project'
+    post:
+      summary: Create project
+      operationId: createProject
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateProjectRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Project'
+  /api/v1/projects/{projectId}/docs:
+    get:
+      summary: List documents
+      operationId: listDocuments
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Document'
+  /api/v1/projects/{projectId}/tasks:
+    get:
+      summary: List tasks
+      operationId: listTasks
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Task'
+components:
+  schemas:
+    HealthResponse:
+      type: object
+      required: [status, db, redis]
+      properties:
+        status:
+          type: string
+        db:
+          type: string
+        redis:
+          type: string
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+        code:
+          type: string
+    User:
+      type: object
+      required: [id, email, name, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        name:
+          type: string
+        avatar_url:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+    RegisterRequest:
+      type: object
+      required: [email, name, password]
+      properties:
+        email:
+          type: string
+          format: email
+        name:
+          type: string
+        password:
+          type: string
+          minLength: 8
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+    AuthResponse:
+      type: object
+      required: [user]
+      properties:
+        user:
+          $ref: '#/components/schemas/User'
+    WorkspaceRole:
+      type: string
+      enum: [owner, admin, member, viewer]
+    Workspace:
+      type: object
+      required: [id, name, slug, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        slug:
+          type: string
+        role:
+          $ref: '#/components/schemas/WorkspaceRole'
+        created_at:
+          type: string
+          format: date-time
+    CreateWorkspaceRequest:
+      type: object
+      required: [name, slug]
+      properties:
+        name:
+          type: string
+        slug:
+          type: string
+    StoryPointScale:
+      type: string
+      enum: [fibonacci, tshirt, linear]
+    StatusCategory:
+      type: string
+      enum: [todo, in_progress, in_review, done, canceled]
+    ProjectStatus:
+      type: object
+      required: [id, project_id, name, slug, category, position, color]
+      properties:
+        id:
+          type: string
+          format: uuid
+        project_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        slug:
+          type: string
+        category:
+          $ref: '#/components/schemas/StatusCategory'
+        position:
+          type: integer
+        color:
+          type: string
+    Project:
+      type: object
+      required: [id, workspace_id, key, name, story_point_scale, task_seq, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        workspace_id:
+          type: string
+          format: uuid
+        key:
+          type: string
+        name:
+          type: string
+        story_point_scale:
+          $ref: '#/components/schemas/StoryPointScale'
+        task_seq:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+    CreateProjectRequest:
+      type: object
+      required: [key, name]
+      properties:
+        key:
+          type: string
+        name:
+          type: string
+        story_point_scale:
+          $ref: '#/components/schemas/StoryPointScale'
+    DocType:
+      type: string
+      enum: [prd, code_convention, rfc, adr, runbook, general]
+    DocStatus:
+      type: string
+      enum: [draft, in_review, approved, deprecated]
+    Document:
+      type: object
+      required: [id, title, slug, doc_type, status, content_md, current_version, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        project_id:
+          type: string
+          format: uuid
+          nullable: true
+        parent_id:
+          type: string
+          format: uuid
+          nullable: true
+        title:
+          type: string
+        slug:
+          type: string
+        doc_type:
+          $ref: '#/components/schemas/DocType'
+        status:
+          $ref: '#/components/schemas/DocStatus'
+        content_json:
+          type: object
+          additionalProperties: true
+        content_md:
+          type: string
+        current_version:
+          type: integer
+        created_by:
+          type: string
+          format: uuid
+        updated_by:
+          type: string
+          format: uuid
+        updated_at:
+          type: string
+          format: date-time
+    TaskPriority:
+      type: string
+      enum: [urgent, high, medium, low]
+    Task:
+      type: object
+      required: [id, project_id, code, title, status_id, priority, position, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        project_id:
+          type: string
+          format: uuid
+        sprint_id:
+          type: string
+          format: uuid
+          nullable: true
+        parent_task_id:
+          type: string
+          format: uuid
+          nullable: true
+        code:
+          type: string
+        title:
+          type: string
+        description_json:
+          type: object
+          additionalProperties: true
+        status_id:
+          type: string
+          format: uuid
+        priority:
+          $ref: '#/components/schemas/TaskPriority'
+        story_points:
+          type: integer
+          nullable: true
+        position:
+          type: number
+          format: double
+        assignee_id:
+          type: string
+          format: uuid
+          nullable: true
+        reporter_id:
+          type: string
+          format: uuid
+          nullable: true
+        due_date:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time

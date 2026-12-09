@@ -1,0 +1,34 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: rangka-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-rangka}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rangka}
+      POSTGRES_DB: ${POSTGRES_DB:-rangka}
+    ports:
+      - "${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - rangka_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-rangka} -d ${POSTGRES_DB:-rangka}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: rangka-redis
+    ports:
+      - "${REDIS_PORT:-6380}:6379"
+    volumes:
+      - rangka_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  rangka_pgdata:
+  rangka_redisdata:

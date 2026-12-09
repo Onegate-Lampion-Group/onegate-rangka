@@ -1,0 +1,7 @@
+package: contracts
+output: ../../apps/api/internal/contracts/openapi.gen.go
+generate:
+  models: true
+  std-http-server: false
+compatibility:
+  always-prefix-enum-values: true

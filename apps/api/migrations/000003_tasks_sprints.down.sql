@@ -1,0 +1,9 @@
+DROP TABLE IF EXISTS task_labels;
+DROP TABLE IF EXISTS labels;
+DROP TABLE IF EXISTS task_dependencies;
+DROP TABLE IF EXISTS task_activities;
+DROP TABLE IF EXISTS task_doc_links;
+DROP TABLE IF EXISTS task_comments;
+DROP TABLE IF EXISTS tasks;
+DROP TABLE IF EXISTS sprint_daily_snapshots;
+DROP TABLE IF EXISTS sprints;
