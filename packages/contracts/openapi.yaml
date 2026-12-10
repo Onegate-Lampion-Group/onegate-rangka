@@ -69,6 +69,49 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/User'
+  /api/v1/auth/pat:
+    get:
+      summary: List personal access tokens
+      operationId: listPATs
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PAT'
+    post:
+      summary: Create personal access token
+      operationId: createPAT
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePATRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PAT'
+  /api/v1/auth/pat/{patId}:
+    delete:
+      summary: Revoke personal access token
+      operationId: deletePAT
+      parameters:
+        - name: patId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: No Content
   /api/v1/workspaces:
     get:
       summary: List workspaces
@@ -98,6 +141,141 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Workspace'
+  /api/v1/workspaces/{workspaceId}:
+    patch:
+      summary: Update workspace
+      operationId: updateWorkspace
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateWorkspaceRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Workspace'
+    delete:
+      summary: Delete workspace
+      operationId: deleteWorkspace
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeleteWorkspaceRequest'
+      responses:
+        '204':
+          description: No Content
+  /api/v1/workspaces/{workspaceId}/members:
+    get:
+      summary: List workspace members
+      operationId: listWorkspaceMembers
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/WorkspaceMember'
+    post:
+      summary: Add workspace member
+      operationId: addWorkspaceMember
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddWorkspaceMemberRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceMember'
+  /api/v1/workspaces/{workspaceId}/members/{memberId}:
+    patch:
+      summary: Update workspace member role
+      operationId: updateWorkspaceMember
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: memberId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateWorkspaceMemberRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceMember'
+    delete:
+      summary: Remove workspace member
+      operationId: removeWorkspaceMember
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: memberId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: No Content
   /api/v1/workspaces/{workspaceId}/projects:
     get:
       summary: List projects in workspace
@@ -141,6 +319,161 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Project'
+  /api/v1/projects/{projectId}:
+    patch:
+      summary: Update project
+      operationId: updateProject
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateProjectRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Project'
+    delete:
+      summary: Delete project
+      operationId: deleteProject
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: No Content
+  /api/v1/projects/{projectId}/statuses:
+    get:
+      summary: List project statuses
+      operationId: listProjectStatuses
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ProjectStatus'
+    post:
+      summary: Create project status
+      operationId: createProjectStatus
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateProjectStatusRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectStatus'
+  /api/v1/projects/{projectId}/statuses/reorder:
+    patch:
+      summary: Reorder project statuses
+      operationId: reorderProjectStatuses
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReorderProjectStatusesRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ProjectStatus'
+  /api/v1/projects/{projectId}/statuses/{statusId}:
+    patch:
+      summary: Update project status
+      operationId: updateProjectStatus
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: statusId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateProjectStatusRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectStatus'
+    delete:
+      summary: Delete project status
+      operationId: deleteProjectStatus
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: statusId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: No Content
   /api/v1/projects/{projectId}/docs:
     get:
       summary: List documents
@@ -273,6 +606,99 @@ components:
           type: string
         slug:
           type: string
+    UpdateWorkspaceRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        slug:
+          type: string
+    DeleteWorkspaceRequest:
+      type: object
+      required: [confirm_slug]
+      properties:
+        confirm_slug:
+          type: string
+    WorkspaceMember:
+      type: object
+      required: [user_id, email, name, role, created_at]
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        name:
+          type: string
+        role:
+          $ref: '#/components/schemas/WorkspaceRole'
+        created_at:
+          type: string
+          format: date-time
+    AddWorkspaceMemberRequest:
+      type: object
+      required: [email, role]
+      properties:
+        email:
+          type: string
+          format: email
+        role:
+          $ref: '#/components/schemas/WorkspaceRole'
+    UpdateWorkspaceMemberRequest:
+      type: object
+      required: [role]
+      properties:
+        role:
+          $ref: '#/components/schemas/WorkspaceRole'
+    PAT:
+      type: object
+      required: [id, workspace_id, name, token_prefix, scopes, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        workspace_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        token_prefix:
+          type: string
+        scopes:
+          type: array
+          items:
+            type: string
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+        last_used_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        token:
+          type: string
+    CreatePATRequest:
+      type: object
+      required: [workspace_id, name]
+      properties:
+        workspace_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        scopes:
+          type: array
+          items:
+            type: string
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
     StoryPointScale:
       type: string
       enum: [fibonacci, tshirt, linear]
@@ -330,6 +756,48 @@ components:
           type: string
         story_point_scale:
           $ref: '#/components/schemas/StoryPointScale'
+    UpdateProjectRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        story_point_scale:
+          $ref: '#/components/schemas/StoryPointScale'
+    CreateProjectStatusRequest:
+      type: object
+      required: [name, category]
+      properties:
+        name:
+          type: string
+        slug:
+          type: string
+        category:
+          $ref: '#/components/schemas/StatusCategory'
+        color:
+          type: string
+        position:
+          type: integer
+          nullable: true
+    UpdateProjectStatusRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        category:
+          $ref: '#/components/schemas/StatusCategory'
+        color:
+          type: string
+        position:
+          type: integer
+    ReorderProjectStatusesRequest:
+      type: object
+      required: [status_ids]
+      properties:
+        status_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
     DocType:
       type: string
       enum: [prd, code_convention, rfc, adr, runbook, general]

@@ -112,12 +112,14 @@ function DroppableColumn({
 
 export interface KanbanBoardProps {
   project: Project;
+  statusRefreshSignal?: number;
   pendingDocLink?: { docId: string; blockId: string; blockText: string } | null;
   onClearPendingDocLink?: () => void;
 }
 
 export function KanbanBoard({
   project,
+  statusRefreshSignal,
   pendingDocLink,
   onClearPendingDocLink,
 }: KanbanBoardProps) {
@@ -145,7 +147,7 @@ export function KanbanBoard({
 
   useEffect(() => {
     void loadBoard();
-  }, [loadBoard]);
+  }, [loadBoard, statusRefreshSignal]);
 
   useEffect(() => {
     if (pendingDocLink) {

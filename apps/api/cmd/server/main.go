@@ -136,12 +136,21 @@ func main() {
 	// Workspaces & Projects
 	mux.Handle("GET /api/v1/workspaces", requireAuth(http.HandlerFunc(authHandler.ListWorkspaces)))
 	mux.Handle("POST /api/v1/workspaces", requireAuth(http.HandlerFunc(authHandler.CreateWorkspace)))
+	mux.Handle("PATCH /api/v1/workspaces/{workspaceId}", requireAuth(http.HandlerFunc(authHandler.UpdateWorkspace)))
+	mux.Handle("DELETE /api/v1/workspaces/{workspaceId}", requireAuth(http.HandlerFunc(authHandler.DeleteWorkspace)))
 	mux.Handle("GET /api/v1/workspaces/{workspaceId}/members", requireAuth(http.HandlerFunc(authHandler.ListWorkspaceMembers)))
 	mux.Handle("POST /api/v1/workspaces/{workspaceId}/members", requireAuth(http.HandlerFunc(authHandler.AddWorkspaceMember)))
+	mux.Handle("PATCH /api/v1/workspaces/{workspaceId}/members/{memberId}", requireAuth(http.HandlerFunc(authHandler.UpdateWorkspaceMember)))
+	mux.Handle("DELETE /api/v1/workspaces/{workspaceId}/members/{memberId}", requireAuth(http.HandlerFunc(authHandler.RemoveWorkspaceMember)))
 	mux.Handle("GET /api/v1/workspaces/{workspaceId}/projects", requireAuth(http.HandlerFunc(authHandler.ListProjects)))
 	mux.Handle("POST /api/v1/workspaces/{workspaceId}/projects", requireAuth(http.HandlerFunc(authHandler.CreateProject)))
+	mux.Handle("PATCH /api/v1/projects/{projectId}", requireAuth(http.HandlerFunc(authHandler.UpdateProject)))
+	mux.Handle("DELETE /api/v1/projects/{projectId}", requireAuth(http.HandlerFunc(authHandler.DeleteProject)))
 	mux.Handle("GET /api/v1/workspaces/{workspaceId}/search", requireAuth(http.HandlerFunc(searchHandler.Search)))
 	mux.Handle("GET /api/v1/projects/{projectId}/statuses", requireAuth(http.HandlerFunc(authHandler.ListProjectStatuses)))
+	mux.Handle("POST /api/v1/projects/{projectId}/statuses", requireAuth(http.HandlerFunc(authHandler.CreateProjectStatus)))
+	mux.Handle("PATCH /api/v1/projects/{projectId}/statuses/reorder", requireAuth(http.HandlerFunc(authHandler.ReorderProjectStatuses)))
+	mux.Handle("PATCH /api/v1/projects/{projectId}/statuses/{statusId}", requireAuth(http.HandlerFunc(authHandler.UpdateProjectStatus)))
 	mux.Handle("DELETE /api/v1/projects/{projectId}/statuses/{statusId}", requireAuth(http.HandlerFunc(authHandler.DeleteProjectStatus)))
 
 	// Storage / Attachments
