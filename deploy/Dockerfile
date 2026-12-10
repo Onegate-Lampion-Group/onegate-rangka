@@ -8,7 +8,7 @@ COPY apps/web/ ./
 RUN pnpm build
 
 # Stage 2: Build Static Go Binary with embedded webdist
-FROM golang:1.23-alpine AS api-builder
+FROM golang:1.26-alpine AS api-builder
 WORKDIR /app/apps/api
 COPY apps/api/go.mod apps/api/go.sum ./
 RUN go mod download

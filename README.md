@@ -101,3 +101,23 @@ docker build -f deploy/Dockerfile -t rangka:latest .
 ```
 
 Image produksi menggunakan `gcr.io/distroless/static-debian12:nonroot` dengan static binary Go yang menyertakan `apps/web/dist` via `go:embed` dan `HEALTHCHECK CMD ["/server", "healthcheck"]`.
+
+---
+
+## CI/CD Deployment (GitHub Actions)
+
+Workflow [.github/workflows/deploy.yml](.github/workflows/deploy.yml) berjalan otomatis setiap kali tag `v*` di-push (contoh: `git tag v0.1.0 && git push origin v0.1.0`):
+
+1. **CI**: Menjalankan `go vet` & `go test` di `apps/api`, serta `pnpm lint`, `tsc -b --noEmit`, dan `pnpm test` di `apps/web`.
+2. **Build & SCP**: Mem-build Docker image (`deploy/Dockerfile`), menyimpan sebagai `rangka-image.tar.gz`, lalu mengirimkannya ke `/tmp` di server via SCP.
+3. **Deploy**: Menjalankan `docker load` di server lalu `docker compose up -d` pada direktori `DEPLOY_PATH` (tanpa auto-migrate DB).
+
+### GitHub Repository Secrets
+
+| Secret | Wajib | Deskripsi |
+| --- | --- | --- |
+| `SSH_HOST` | Ya | IP atau hostname server tujuan |
+| `SSH_USER` | Ya | Username SSH di server |
+| `SSH_KEY` | Ya | Private SSH key untuk autentikasi ke server |
+| `SSH_PORT` | Tidak | Port SSH (default `22`) |
+| `DEPLOY_PATH` | Ya | Path direktori `docker-compose.yml` di server (contoh: `/opt/rangka`) |
