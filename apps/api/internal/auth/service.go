@@ -17,11 +17,13 @@ import (
 )
 
 var (
-	ErrForbidden     = errors.New("akses ditolak")
-	ErrNotFound      = errors.New("data tidak ditemukan")
-	ErrConflict      = errors.New("data sudah ada")
-	ErrInvalidInput  = errors.New("input tidak valid")
-	ErrStatusHasTask = errors.New("status masih memiliki task aktif")
+	ErrForbidden       = errors.New("akses ditolak")
+	ErrNotFound        = errors.New("data tidak ditemukan")
+	ErrConflict        = errors.New("data sudah ada")
+	ErrInvalidInput    = errors.New("input tidak valid")
+	ErrStatusHasTask   = errors.New("status masih memiliki task aktif")
+	ErrLastOwner       = errors.New("tidak dapat mengubah atau menghapus owner terakhir")
+	ErrConfirmMismatch = errors.New("konfirmasi slug tidak sesuai")
 )
 
 type Service struct {
@@ -404,6 +406,198 @@ func (s *Service) AddWorkspaceMember(ctx context.Context, workspaceID, actorID u
 	}, nil
 }
 
+func (s *Service) UpdateWorkspace(ctx context.Context, workspaceID, actorID uuid.UUID, name, slug string) (Workspace, error) {
+	role, err := s.RequireRole(ctx, workspaceID, actorID, "admin")
+	if err != nil {
+		return Workspace{}, err
+	}
+	name = strings.TrimSpace(name)
+	slug = strings.TrimSpace(strings.ToLower(slug))
+	if name == "" && slug == "" {
+		return Workspace{}, ErrInvalidInput
+	}
+
+	var curName, curSlug string
+	err = s.pool.QueryRow(ctx, `
+		SELECT name, slug FROM workspaces WHERE id = $1 AND deleted_at IS NULL
+	`, workspaceID).Scan(&curName, &curSlug)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Workspace{}, ErrNotFound
+		}
+		return Workspace{}, err
+	}
+
+	if name == "" {
+		name = curName
+	}
+	if slug == "" {
+		slug = curSlug
+	}
+
+	var w Workspace
+	err = s.pool.QueryRow(ctx, `
+		UPDATE workspaces
+		SET name = $2, slug = $3
+		WHERE id = $1 AND deleted_at IS NULL
+		RETURNING id, name, slug, created_at
+	`, workspaceID, name, slug).Scan(&w.ID, &w.Name, &w.Slug, &w.CreatedAt)
+	if err != nil {
+		if strings.Contains(err.Error(), "duplicate key") {
+			return Workspace{}, ErrConflict
+		}
+		return Workspace{}, err
+	}
+	w.Role = role
+	return w, nil
+}
+
+func (s *Service) DeleteWorkspace(ctx context.Context, workspaceID, actorID uuid.UUID, confirmSlug string) error {
+	if _, err := s.RequireRole(ctx, workspaceID, actorID, "owner"); err != nil {
+		return err
+	}
+	var currentSlug string
+	err := s.pool.QueryRow(ctx, `
+		SELECT slug FROM workspaces WHERE id = $1 AND deleted_at IS NULL
+	`, workspaceID).Scan(&currentSlug)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+	if strings.TrimSpace(strings.ToLower(confirmSlug)) != currentSlug {
+		return ErrConfirmMismatch
+	}
+	ct, err := s.pool.Exec(ctx, `
+		UPDATE workspaces SET deleted_at = NOW() WHERE id = $1 AND deleted_at IS NULL
+	`, workspaceID)
+	if err != nil {
+		return err
+	}
+	if ct.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Service) UpdateWorkspaceMember(ctx context.Context, workspaceID, actorID, targetUserID uuid.UUID, newRole string) (WorkspaceMember, error) {
+	actorRole, err := s.RequireRole(ctx, workspaceID, actorID, "admin")
+	if err != nil {
+		return WorkspaceMember{}, err
+	}
+	if RoleRank(newRole) == 0 {
+		return WorkspaceMember{}, ErrInvalidInput
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return WorkspaceMember{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var currentRole string
+	var m WorkspaceMember
+	err = tx.QueryRow(ctx, `
+		SELECT u.id, u.email, u.name, wm.role, wm.created_at
+		FROM workspace_members wm
+		JOIN users u ON u.id = wm.user_id
+		WHERE wm.workspace_id = $1 AND wm.user_id = $2
+	`, workspaceID, targetUserID).Scan(&m.UserID, &m.Email, &m.Name, &currentRole, &m.CreatedAt)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return WorkspaceMember{}, ErrNotFound
+		}
+		return WorkspaceMember{}, err
+	}
+
+	if currentRole == "owner" && newRole != "owner" {
+		if actorRole != "owner" {
+			return WorkspaceMember{}, ErrForbidden
+		}
+		var ownerCount int
+		if err := tx.QueryRow(ctx, `
+			SELECT COUNT(*) FROM workspace_members WHERE workspace_id = $1 AND role = 'owner'
+		`, workspaceID).Scan(&ownerCount); err != nil {
+			return WorkspaceMember{}, err
+		}
+		if ownerCount <= 1 {
+			return WorkspaceMember{}, ErrLastOwner
+		}
+	}
+
+	if newRole == "owner" && currentRole != "owner" {
+		if actorRole != "owner" {
+			return WorkspaceMember{}, ErrForbidden
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE workspace_members SET role = 'admin' WHERE workspace_id = $1 AND user_id = $2
+		`, workspaceID, actorID); err != nil {
+			return WorkspaceMember{}, err
+		}
+	}
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE workspace_members SET role = $3 WHERE workspace_id = $1 AND user_id = $2
+	`, workspaceID, targetUserID, newRole); err != nil {
+		return WorkspaceMember{}, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return WorkspaceMember{}, err
+	}
+	m.Role = newRole
+	return m, nil
+}
+
+func (s *Service) RemoveWorkspaceMember(ctx context.Context, workspaceID, actorID, targetUserID uuid.UUID) error {
+	minRole := "admin"
+	if actorID == targetUserID {
+		minRole = "viewer"
+	}
+	actorRole, err := s.RequireRole(ctx, workspaceID, actorID, minRole)
+	if err != nil {
+		return err
+	}
+
+	var targetRole string
+	err = s.pool.QueryRow(ctx, `
+		SELECT role FROM workspace_members WHERE workspace_id = $1 AND user_id = $2
+	`, workspaceID, targetUserID).Scan(&targetRole)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+
+	if targetRole == "owner" {
+		if actorID != targetUserID && actorRole != "owner" {
+			return ErrForbidden
+		}
+		var ownerCount int
+		if err := s.pool.QueryRow(ctx, `
+			SELECT COUNT(*) FROM workspace_members WHERE workspace_id = $1 AND role = 'owner'
+		`, workspaceID).Scan(&ownerCount); err != nil {
+			return err
+		}
+		if ownerCount <= 1 {
+			return ErrLastOwner
+		}
+	}
+
+	ct, err := s.pool.Exec(ctx, `
+		DELETE FROM workspace_members WHERE workspace_id = $1 AND user_id = $2
+	`, workspaceID, targetUserID)
+	if err != nil {
+		return err
+	}
+	if ct.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *Service) ListProjects(ctx context.Context, workspaceID, userID uuid.UUID) ([]Project, error) {
 	if _, err := s.RequireRole(ctx, workspaceID, userID, "viewer"); err != nil {
 		return nil, err
@@ -456,6 +650,8 @@ func (s *Service) CreateProject(ctx context.Context, workspaceID, userID uuid.UU
 	}
 	if scale == "" {
 		scale = "fibonacci"
+	} else if !isValidScale(scale) {
+		return Project{}, ErrInvalidInput
 	}
 
 	tx, err := s.pool.Begin(ctx)
@@ -540,4 +736,233 @@ func (s *Service) DeleteProjectStatus(ctx context.Context, projectID, statusID, 
 		return ErrNotFound
 	}
 	return nil
+}
+
+func isValidScale(scale string) bool {
+	return scale == "fibonacci" || scale == "tshirt" || scale == "linear"
+}
+
+func isValidStatusCategory(cat string) bool {
+	return cat == "todo" || cat == "in_progress" || cat == "in_review" || cat == "done" || cat == "canceled"
+}
+
+func slugify(input string) string {
+	input = strings.TrimSpace(strings.ToLower(input))
+	var b strings.Builder
+	prevDash := false
+	for _, r := range input {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+			prevDash = false
+		} else if !prevDash && b.Len() > 0 {
+			b.WriteByte('-')
+			prevDash = true
+		}
+	}
+	return strings.Trim(b.String(), "-")
+}
+
+func (s *Service) UpdateProject(ctx context.Context, projectID, actorID uuid.UUID, name, scale string) (Project, error) {
+	if _, _, err := s.RequireProjectRole(ctx, projectID, actorID, "admin"); err != nil {
+		return Project{}, err
+	}
+	name = strings.TrimSpace(name)
+	scale = strings.TrimSpace(strings.ToLower(scale))
+	if name == "" && scale == "" {
+		return Project{}, ErrInvalidInput
+	}
+	if scale != "" && !isValidScale(scale) {
+		return Project{}, ErrInvalidInput
+	}
+
+	var cur Project
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, workspace_id, key, name, story_point_scale, task_seq, created_at
+		FROM projects WHERE id = $1 AND deleted_at IS NULL
+	`, projectID).Scan(&cur.ID, &cur.WorkspaceID, &cur.Key, &cur.Name, &cur.StoryPointScale, &cur.TaskSeq, &cur.CreatedAt)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Project{}, ErrNotFound
+		}
+		return Project{}, err
+	}
+
+	if name != "" {
+		cur.Name = name
+	}
+	if scale != "" {
+		cur.StoryPointScale = scale
+	}
+
+	var updated Project
+	err = s.pool.QueryRow(ctx, `
+		UPDATE projects
+		SET name = $2, story_point_scale = $3
+		WHERE id = $1 AND deleted_at IS NULL
+		RETURNING id, workspace_id, key, name, story_point_scale, task_seq, created_at
+	`, projectID, cur.Name, cur.StoryPointScale).Scan(
+		&updated.ID, &updated.WorkspaceID, &updated.Key, &updated.Name,
+		&updated.StoryPointScale, &updated.TaskSeq, &updated.CreatedAt,
+	)
+	if err != nil {
+		return Project{}, err
+	}
+	return updated, nil
+}
+
+func (s *Service) DeleteProject(ctx context.Context, projectID, actorID uuid.UUID) error {
+	if _, _, err := s.RequireProjectRole(ctx, projectID, actorID, "admin"); err != nil {
+		return err
+	}
+	ct, err := s.pool.Exec(ctx, `
+		UPDATE projects SET deleted_at = NOW() WHERE id = $1 AND deleted_at IS NULL
+	`, projectID)
+	if err != nil {
+		return err
+	}
+	if ct.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Service) CreateProjectStatus(ctx context.Context, projectID, actorID uuid.UUID, name, slug, category, color string, position *int) (ProjectStatus, error) {
+	if _, _, err := s.RequireProjectRole(ctx, projectID, actorID, "admin"); err != nil {
+		return ProjectStatus{}, err
+	}
+	name = strings.TrimSpace(name)
+	category = strings.TrimSpace(strings.ToLower(category))
+	color = strings.TrimSpace(color)
+	if name == "" || !isValidStatusCategory(category) {
+		return ProjectStatus{}, ErrInvalidInput
+	}
+	if slug == "" {
+		slug = slugify(name)
+	} else {
+		slug = slugify(slug)
+	}
+	if slug == "" {
+		return ProjectStatus{}, ErrInvalidInput
+	}
+	if color == "" {
+		color = "#64748b"
+	}
+
+	pos := 0
+	if position != nil && *position >= 0 {
+		pos = *position
+	} else {
+		if err := s.pool.QueryRow(ctx, `
+			SELECT COALESCE(MAX(position), -1) + 1 FROM project_statuses WHERE project_id = $1
+		`, projectID).Scan(&pos); err != nil {
+			return ProjectStatus{}, err
+		}
+	}
+
+	var st ProjectStatus
+	err := s.pool.QueryRow(ctx, `
+		INSERT INTO project_statuses (project_id, name, slug, category, position, color)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		RETURNING id, project_id, name, slug, category, position, color
+	`, projectID, name, slug, category, pos, color).Scan(
+		&st.ID, &st.ProjectID, &st.Name, &st.Slug, &st.Category, &st.Position, &st.Color,
+	)
+	if err != nil {
+		if strings.Contains(err.Error(), "duplicate key") {
+			return ProjectStatus{}, ErrConflict
+		}
+		return ProjectStatus{}, err
+	}
+	return st, nil
+}
+
+func (s *Service) UpdateProjectStatus(ctx context.Context, projectID, statusID, actorID uuid.UUID, name, category, color *string, position *int) (ProjectStatus, error) {
+	if _, _, err := s.RequireProjectRole(ctx, projectID, actorID, "admin"); err != nil {
+		return ProjectStatus{}, err
+	}
+	var cur ProjectStatus
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, project_id, name, slug, category, position, color
+		FROM project_statuses WHERE id = $1 AND project_id = $2
+	`, statusID, projectID).Scan(&cur.ID, &cur.ProjectID, &cur.Name, &cur.Slug, &cur.Category, &cur.Position, &cur.Color)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ProjectStatus{}, ErrNotFound
+		}
+		return ProjectStatus{}, err
+	}
+
+	if name != nil {
+		trimmed := strings.TrimSpace(*name)
+		if trimmed == "" {
+			return ProjectStatus{}, ErrInvalidInput
+		}
+		cur.Name = trimmed
+	}
+	if category != nil {
+		cat := strings.TrimSpace(strings.ToLower(*category))
+		if !isValidStatusCategory(cat) {
+			return ProjectStatus{}, ErrInvalidInput
+		}
+		cur.Category = cat
+	}
+	if color != nil {
+		c := strings.TrimSpace(*color)
+		if c == "" {
+			return ProjectStatus{}, ErrInvalidInput
+		}
+		cur.Color = c
+	}
+	if position != nil {
+		if *position < 0 {
+			return ProjectStatus{}, ErrInvalidInput
+		}
+		cur.Position = *position
+	}
+
+	var updated ProjectStatus
+	err = s.pool.QueryRow(ctx, `
+		UPDATE project_statuses
+		SET name = $3, category = $4, color = $5, position = $6
+		WHERE id = $1 AND project_id = $2
+		RETURNING id, project_id, name, slug, category, position, color
+	`, statusID, projectID, cur.Name, cur.Category, cur.Color, cur.Position).Scan(
+		&updated.ID, &updated.ProjectID, &updated.Name, &updated.Slug, &updated.Category, &updated.Position, &updated.Color,
+	)
+	if err != nil {
+		return ProjectStatus{}, err
+	}
+	return updated, nil
+}
+
+func (s *Service) ReorderProjectStatuses(ctx context.Context, projectID, actorID uuid.UUID, statusIDs []uuid.UUID) ([]ProjectStatus, error) {
+	if _, _, err := s.RequireProjectRole(ctx, projectID, actorID, "admin"); err != nil {
+		return nil, err
+	}
+	if len(statusIDs) == 0 {
+		return nil, ErrInvalidInput
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	for idx, id := range statusIDs {
+		ct, err := tx.Exec(ctx, `
+			UPDATE project_statuses SET position = $3 WHERE id = $1 AND project_id = $2
+		`, id, projectID, idx)
+		if err != nil {
+			return nil, err
+		}
+		if ct.RowsAffected() == 0 {
+			return nil, ErrNotFound
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return s.ListProjectStatuses(ctx, projectID, actorID)
 }

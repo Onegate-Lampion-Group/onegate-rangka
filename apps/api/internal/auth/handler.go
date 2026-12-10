@@ -175,6 +175,50 @@ func (h *Handler) CreateWorkspace(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusCreated, ws)
 }
 
+func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
+	au, _ := UserFromContext(r.Context())
+	wsID, err := uuid.Parse(r.PathValue("workspaceId"))
+	if err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "ID workspace tidak valid")
+		return
+	}
+	var req struct {
+		Name string `json:"name"`
+		Slug string `json:"slug"`
+	}
+	if err := httpx.DecodeJSON(r, &req); err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "Format JSON tidak valid")
+		return
+	}
+	ws, err := h.svc.UpdateWorkspace(r.Context(), wsID, au.ID, req.Name, req.Slug)
+	if err != nil {
+		writeServiceErr(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, ws)
+}
+
+func (h *Handler) DeleteWorkspace(w http.ResponseWriter, r *http.Request) {
+	au, _ := UserFromContext(r.Context())
+	wsID, err := uuid.Parse(r.PathValue("workspaceId"))
+	if err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "ID workspace tidak valid")
+		return
+	}
+	var req struct {
+		ConfirmSlug string `json:"confirm_slug"`
+	}
+	if err := httpx.DecodeJSON(r, &req); err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "Konfirmasi slug wajib diisi dalam format JSON")
+		return
+	}
+	if err := h.svc.DeleteWorkspace(r.Context(), wsID, au.ID, req.ConfirmSlug); err != nil {
+		writeServiceErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (h *Handler) ListWorkspaceMembers(w http.ResponseWriter, r *http.Request) {
 	au, _ := UserFromContext(r.Context())
 	wsID, err := uuid.Parse(r.PathValue("workspaceId"))
@@ -214,6 +258,52 @@ func (h *Handler) AddWorkspaceMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusCreated, m)
+}
+
+func (h *Handler) UpdateWorkspaceMember(w http.ResponseWriter, r *http.Request) {
+	au, _ := UserFromContext(r.Context())
+	wsID, err := uuid.Parse(r.PathValue("workspaceId"))
+	if err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "ID workspace tidak valid")
+		return
+	}
+	memberID, err := uuid.Parse(r.PathValue("memberId"))
+	if err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "ID anggota tidak valid")
+		return
+	}
+	var req struct {
+		Role string `json:"role"`
+	}
+	if err := httpx.DecodeJSON(r, &req); err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "Format JSON tidak valid")
+		return
+	}
+	m, err := h.svc.UpdateWorkspaceMember(r.Context(), wsID, au.ID, memberID, req.Role)
+	if err != nil {
+		writeServiceErr(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, m)
+}
+
+func (h *Handler) RemoveWorkspaceMember(w http.ResponseWriter, r *http.Request) {
+	au, _ := UserFromContext(r.Context())
+	wsID, err := uuid.Parse(r.PathValue("workspaceId"))
+	if err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "ID workspace tidak valid")
+		return
+	}
+	memberID, err := uuid.Parse(r.PathValue("memberId"))
+	if err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "ID anggota tidak valid")
+		return
+	}
+	if err := h.svc.RemoveWorkspaceMember(r.Context(), wsID, au.ID, memberID); err != nil {
+		writeServiceErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) ListProjects(w http.ResponseWriter, r *http.Request) {
@@ -258,6 +348,43 @@ func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusCreated, p)
 }
 
+func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
+	au, _ := UserFromContext(r.Context())
+	projID, err := uuid.Parse(r.PathValue("projectId"))
+	if err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "ID proyek tidak valid")
+		return
+	}
+	var req struct {
+		Name            string `json:"name"`
+		StoryPointScale string `json:"story_point_scale"`
+	}
+	if err := httpx.DecodeJSON(r, &req); err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "Format JSON tidak valid")
+		return
+	}
+	p, err := h.svc.UpdateProject(r.Context(), projID, au.ID, req.Name, req.StoryPointScale)
+	if err != nil {
+		writeServiceErr(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, p)
+}
+
+func (h *Handler) DeleteProject(w http.ResponseWriter, r *http.Request) {
+	au, _ := UserFromContext(r.Context())
+	projID, err := uuid.Parse(r.PathValue("projectId"))
+	if err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "ID proyek tidak valid")
+		return
+	}
+	if err := h.svc.DeleteProject(r.Context(), projID, au.ID); err != nil {
+		writeServiceErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (h *Handler) ListProjectStatuses(w http.ResponseWriter, r *http.Request) {
 	au, _ := UserFromContext(r.Context())
 	projID, err := uuid.Parse(r.PathValue("projectId"))
@@ -295,6 +422,93 @@ func (h *Handler) DeleteProjectStatus(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (h *Handler) CreateProjectStatus(w http.ResponseWriter, r *http.Request) {
+	au, _ := UserFromContext(r.Context())
+	projID, err := uuid.Parse(r.PathValue("projectId"))
+	if err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "ID proyek tidak valid")
+		return
+	}
+	var req struct {
+		Name     string `json:"name"`
+		Slug     string `json:"slug"`
+		Category string `json:"category"`
+		Color    string `json:"color"`
+		Position *int   `json:"position"`
+	}
+	if err := httpx.DecodeJSON(r, &req); err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "Format JSON tidak valid")
+		return
+	}
+	st, err := h.svc.CreateProjectStatus(r.Context(), projID, au.ID, req.Name, req.Slug, req.Category, req.Color, req.Position)
+	if err != nil {
+		writeServiceErr(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, st)
+}
+
+func (h *Handler) UpdateProjectStatus(w http.ResponseWriter, r *http.Request) {
+	au, _ := UserFromContext(r.Context())
+	projID, err := uuid.Parse(r.PathValue("projectId"))
+	if err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "ID proyek tidak valid")
+		return
+	}
+	statusID, err := uuid.Parse(r.PathValue("statusId"))
+	if err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "ID status tidak valid")
+		return
+	}
+	var req struct {
+		Name     *string `json:"name"`
+		Category *string `json:"category"`
+		Color    *string `json:"color"`
+		Position *int    `json:"position"`
+	}
+	if err := httpx.DecodeJSON(r, &req); err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "Format JSON tidak valid")
+		return
+	}
+	st, err := h.svc.UpdateProjectStatus(r.Context(), projID, statusID, au.ID, req.Name, req.Category, req.Color, req.Position)
+	if err != nil {
+		writeServiceErr(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, st)
+}
+
+func (h *Handler) ReorderProjectStatuses(w http.ResponseWriter, r *http.Request) {
+	au, _ := UserFromContext(r.Context())
+	projID, err := uuid.Parse(r.PathValue("projectId"))
+	if err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "ID proyek tidak valid")
+		return
+	}
+	var req struct {
+		StatusIDs []string `json:"status_ids"`
+	}
+	if err := httpx.DecodeJSON(r, &req); err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "Format JSON tidak valid")
+		return
+	}
+	ids := make([]uuid.UUID, 0, len(req.StatusIDs))
+	for _, raw := range req.StatusIDs {
+		id, err := uuid.Parse(raw)
+		if err != nil {
+			httpx.WriteError(w, http.StatusBadRequest, "ID status tidak valid")
+			return
+		}
+		ids = append(ids, id)
+	}
+	list, err := h.svc.ReorderProjectStatuses(r.Context(), projID, au.ID, ids)
+	if err != nil {
+		writeServiceErr(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, list)
+}
+
 func (h *Handler) setSessionCookie(w http.ResponseWriter, sessionID string) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     SessionCookieName,
@@ -317,6 +531,10 @@ func writeServiceErr(w http.ResponseWriter, err error) {
 		httpx.WriteError(w, http.StatusConflict, "Data sudah ada")
 	case errors.Is(err, ErrStatusHasTask):
 		httpx.WriteError(w, http.StatusConflict, "Status tidak dapat dihapus karena masih memiliki task aktif")
+	case errors.Is(err, ErrLastOwner):
+		httpx.WriteError(w, http.StatusBadRequest, "Tidak dapat mengubah atau menghapus owner terakhir")
+	case errors.Is(err, ErrConfirmMismatch):
+		httpx.WriteError(w, http.StatusBadRequest, "Konfirmasi slug workspace tidak sesuai")
 	case errors.Is(err, ErrInvalidInput):
 		httpx.WriteError(w, http.StatusBadRequest, "Input tidak valid")
 	default:

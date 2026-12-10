@@ -63,6 +63,33 @@ func (e DocType) Valid() bool {
 	}
 }
 
+// Defines values for StatusCategory.
+const (
+	StatusCategoryCanceled   StatusCategory = "canceled"
+	StatusCategoryDone       StatusCategory = "done"
+	StatusCategoryInProgress StatusCategory = "in_progress"
+	StatusCategoryInReview   StatusCategory = "in_review"
+	StatusCategoryTodo       StatusCategory = "todo"
+)
+
+// Valid indicates whether the value is a known member of the StatusCategory enum.
+func (e StatusCategory) Valid() bool {
+	switch e {
+	case StatusCategoryCanceled:
+		return true
+	case StatusCategoryDone:
+		return true
+	case StatusCategoryInProgress:
+		return true
+	case StatusCategoryInReview:
+		return true
+	case StatusCategoryTodo:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for StoryPointScale.
 const (
 	StoryPointScaleFibonacci StoryPointScale = "fibonacci"
@@ -132,9 +159,23 @@ func (e WorkspaceRole) Valid() bool {
 	}
 }
 
+// AddWorkspaceMemberRequest defines model for AddWorkspaceMemberRequest.
+type AddWorkspaceMemberRequest struct {
+	Email openapi_types.Email `json:"email"`
+	Role  WorkspaceRole       `json:"role"`
+}
+
 // AuthResponse defines model for AuthResponse.
 type AuthResponse struct {
 	User User `json:"user"`
+}
+
+// CreatePATRequest defines model for CreatePATRequest.
+type CreatePATRequest struct {
+	ExpiresAt   *time.Time         `json:"expires_at,omitempty"`
+	Name        string             `json:"name"`
+	Scopes      *[]string          `json:"scopes,omitempty"`
+	WorkspaceId openapi_types.UUID `json:"workspace_id"`
 }
 
 // CreateProjectRequest defines model for CreateProjectRequest.
@@ -144,10 +185,24 @@ type CreateProjectRequest struct {
 	StoryPointScale *StoryPointScale `json:"story_point_scale,omitempty"`
 }
 
+// CreateProjectStatusRequest defines model for CreateProjectStatusRequest.
+type CreateProjectStatusRequest struct {
+	Category StatusCategory `json:"category"`
+	Color    *string        `json:"color,omitempty"`
+	Name     string         `json:"name"`
+	Position *int           `json:"position,omitempty"`
+	Slug     *string        `json:"slug,omitempty"`
+}
+
 // CreateWorkspaceRequest defines model for CreateWorkspaceRequest.
 type CreateWorkspaceRequest struct {
 	Name string `json:"name"`
 	Slug string `json:"slug"`
+}
+
+// DeleteWorkspaceRequest defines model for DeleteWorkspaceRequest.
+type DeleteWorkspaceRequest struct {
+	ConfirmSlug string `json:"confirm_slug"`
 }
 
 // DocStatus defines model for DocStatus.
@@ -186,6 +241,19 @@ type LoginRequest struct {
 	Password string              `json:"password"`
 }
 
+// PAT defines model for PAT.
+type PAT struct {
+	CreatedAt   time.Time          `json:"created_at"`
+	ExpiresAt   *time.Time         `json:"expires_at,omitempty"`
+	Id          openapi_types.UUID `json:"id"`
+	LastUsedAt  *time.Time         `json:"last_used_at,omitempty"`
+	Name        string             `json:"name"`
+	Scopes      []string           `json:"scopes"`
+	Token       *string            `json:"token,omitempty"`
+	TokenPrefix string             `json:"token_prefix"`
+	WorkspaceId openapi_types.UUID `json:"workspace_id"`
+}
+
 // Project defines model for Project.
 type Project struct {
 	CreatedAt       time.Time          `json:"created_at"`
@@ -197,12 +265,31 @@ type Project struct {
 	WorkspaceId     openapi_types.UUID `json:"workspace_id"`
 }
 
+// ProjectStatus defines model for ProjectStatus.
+type ProjectStatus struct {
+	Category  StatusCategory     `json:"category"`
+	Color     string             `json:"color"`
+	Id        openapi_types.UUID `json:"id"`
+	Name      string             `json:"name"`
+	Position  int                `json:"position"`
+	ProjectId openapi_types.UUID `json:"project_id"`
+	Slug      string             `json:"slug"`
+}
+
 // RegisterRequest defines model for RegisterRequest.
 type RegisterRequest struct {
 	Email    openapi_types.Email `json:"email"`
 	Name     string              `json:"name"`
 	Password string              `json:"password"`
 }
+
+// ReorderProjectStatusesRequest defines model for ReorderProjectStatusesRequest.
+type ReorderProjectStatusesRequest struct {
+	StatusIds []openapi_types.UUID `json:"status_ids"`
+}
+
+// StatusCategory defines model for StatusCategory.
+type StatusCategory string
 
 // StoryPointScale defines model for StoryPointScale.
 type StoryPointScale string
@@ -230,6 +317,31 @@ type Task struct {
 // TaskPriority defines model for TaskPriority.
 type TaskPriority string
 
+// UpdateProjectRequest defines model for UpdateProjectRequest.
+type UpdateProjectRequest struct {
+	Name            *string          `json:"name,omitempty"`
+	StoryPointScale *StoryPointScale `json:"story_point_scale,omitempty"`
+}
+
+// UpdateProjectStatusRequest defines model for UpdateProjectStatusRequest.
+type UpdateProjectStatusRequest struct {
+	Category *StatusCategory `json:"category,omitempty"`
+	Color    *string         `json:"color,omitempty"`
+	Name     *string         `json:"name,omitempty"`
+	Position *int            `json:"position,omitempty"`
+}
+
+// UpdateWorkspaceMemberRequest defines model for UpdateWorkspaceMemberRequest.
+type UpdateWorkspaceMemberRequest struct {
+	Role WorkspaceRole `json:"role"`
+}
+
+// UpdateWorkspaceRequest defines model for UpdateWorkspaceRequest.
+type UpdateWorkspaceRequest struct {
+	Name *string `json:"name,omitempty"`
+	Slug *string `json:"slug,omitempty"`
+}
+
 // User defines model for User.
 type User struct {
 	AvatarUrl *string             `json:"avatar_url,omitempty"`
@@ -248,17 +360,53 @@ type Workspace struct {
 	Slug      string             `json:"slug"`
 }
 
+// WorkspaceMember defines model for WorkspaceMember.
+type WorkspaceMember struct {
+	CreatedAt time.Time           `json:"created_at"`
+	Email     openapi_types.Email `json:"email"`
+	Name      string              `json:"name"`
+	Role      WorkspaceRole       `json:"role"`
+	UserId    openapi_types.UUID  `json:"user_id"`
+}
+
 // WorkspaceRole defines model for WorkspaceRole.
 type WorkspaceRole string
 
 // LoginUserJSONRequestBody defines body for LoginUser for application/json ContentType.
 type LoginUserJSONRequestBody = LoginRequest
 
+// CreatePATJSONRequestBody defines body for CreatePAT for application/json ContentType.
+type CreatePATJSONRequestBody = CreatePATRequest
+
 // RegisterUserJSONRequestBody defines body for RegisterUser for application/json ContentType.
 type RegisterUserJSONRequestBody = RegisterRequest
 
+// UpdateProjectJSONRequestBody defines body for UpdateProject for application/json ContentType.
+type UpdateProjectJSONRequestBody = UpdateProjectRequest
+
+// CreateProjectStatusJSONRequestBody defines body for CreateProjectStatus for application/json ContentType.
+type CreateProjectStatusJSONRequestBody = CreateProjectStatusRequest
+
+// ReorderProjectStatusesJSONRequestBody defines body for ReorderProjectStatuses for application/json ContentType.
+type ReorderProjectStatusesJSONRequestBody = ReorderProjectStatusesRequest
+
+// UpdateProjectStatusJSONRequestBody defines body for UpdateProjectStatus for application/json ContentType.
+type UpdateProjectStatusJSONRequestBody = UpdateProjectStatusRequest
+
 // CreateWorkspaceJSONRequestBody defines body for CreateWorkspace for application/json ContentType.
 type CreateWorkspaceJSONRequestBody = CreateWorkspaceRequest
+
+// DeleteWorkspaceJSONRequestBody defines body for DeleteWorkspace for application/json ContentType.
+type DeleteWorkspaceJSONRequestBody = DeleteWorkspaceRequest
+
+// UpdateWorkspaceJSONRequestBody defines body for UpdateWorkspace for application/json ContentType.
+type UpdateWorkspaceJSONRequestBody = UpdateWorkspaceRequest
+
+// AddWorkspaceMemberJSONRequestBody defines body for AddWorkspaceMember for application/json ContentType.
+type AddWorkspaceMemberJSONRequestBody = AddWorkspaceMemberRequest
+
+// UpdateWorkspaceMemberJSONRequestBody defines body for UpdateWorkspaceMember for application/json ContentType.
+type UpdateWorkspaceMemberJSONRequestBody = UpdateWorkspaceMemberRequest
 
 // CreateProjectJSONRequestBody defines body for CreateProject for application/json ContentType.
 type CreateProjectJSONRequestBody = CreateProjectRequest
