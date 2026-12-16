@@ -1,23 +1,28 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/rangka/api/internal/auth"
 	"github.com/rangka/api/internal/config"
 	"github.com/rangka/api/internal/crypto"
 	"github.com/rangka/api/internal/db"
 	"github.com/rangka/api/internal/docs"
 	"github.com/rangka/api/internal/integration"
+	mcpserver "github.com/rangka/api/internal/mcp"
+	"github.com/rangka/api/internal/search"
 	"github.com/rangka/api/internal/tasks"
 )
 
@@ -175,6 +180,128 @@ func TestBackendIntegrationFlows(t *testing.T) {
 		}
 		if i == 2 && rec.Code != http.StatusTooManyRequests {
 			t.Fatalf("request %d expected 429, got %d", i, rec.Code)
+		}
+	}
+
+	// 5. REST PAT Scope Enforcement (docs:read cannot mutate docs or read/write tasks)
+	readDocsPAT, err := authSvc.CreatePAT(ctx, user.ID, ws.ID, "Docs Reader Only", []string{auth.ScopeDocsRead}, nil)
+	if err != nil {
+		t.Fatalf("CreatePAT docs:read: %v", err)
+	}
+	docsHandler := docs.NewHandler(docsSvc)
+	tasksHandler := tasks.NewHandler(tasksSvc)
+	searchHandler := search.NewHandler(pool, authSvc)
+
+	restMux := http.NewServeMux()
+	requireAuth := auth.AuthenticateMiddleware(pool)
+	restMux.Handle("GET /api/v1/workspaces/{workspaceId}/docs", requireAuth(http.HandlerFunc(docsHandler.List)))
+	restMux.Handle("POST /api/v1/workspaces/{workspaceId}/docs", requireAuth(http.HandlerFunc(docsHandler.Create)))
+	restMux.Handle("GET /api/v1/projects/{projectId}/tasks", requireAuth(http.HandlerFunc(tasksHandler.ListTasks)))
+	restMux.Handle("POST /api/v1/projects/{projectId}/tasks", requireAuth(http.HandlerFunc(tasksHandler.CreateTask)))
+	restMux.Handle("GET /api/v1/workspaces/{workspaceId}/search", requireAuth(http.HandlerFunc(searchHandler.Search)))
+
+	// Allowed: GET docs
+	reqGetDocs := httptest.NewRequest(http.MethodGet, "/api/v1/workspaces/"+ws.ID.String()+"/docs", nil)
+	reqGetDocs.Header.Set("Authorization", "Bearer "+readDocsPAT.PlainToken)
+	recGetDocs := httptest.NewRecorder()
+	restMux.ServeHTTP(recGetDocs, reqGetDocs)
+	if recGetDocs.Code != http.StatusOK {
+		t.Fatalf("expected 200 on GET docs with docs:read PAT, got %d", recGetDocs.Code)
+	}
+
+	// Denied: POST docs
+	reqPostDoc := httptest.NewRequest(http.MethodPost, "/api/v1/workspaces/"+ws.ID.String()+"/docs", bytes.NewBufferString(`{"title":"Blocked"}`))
+	reqPostDoc.Header.Set("Authorization", "Bearer "+readDocsPAT.PlainToken)
+	recPostDoc := httptest.NewRecorder()
+	restMux.ServeHTTP(recPostDoc, reqPostDoc)
+	if recPostDoc.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on POST docs with docs:read PAT, got %d", recPostDoc.Code)
+	}
+
+	// Denied: GET tasks & POST tasks
+	reqGetTasks := httptest.NewRequest(http.MethodGet, "/api/v1/projects/"+proj.ID.String()+"/tasks", nil)
+	reqGetTasks.Header.Set("Authorization", "Bearer "+readDocsPAT.PlainToken)
+	recGetTasks := httptest.NewRecorder()
+	restMux.ServeHTTP(recGetTasks, reqGetTasks)
+	if recGetTasks.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on GET tasks with docs:read PAT, got %d", recGetTasks.Code)
+	}
+
+	reqPostTask := httptest.NewRequest(http.MethodPost, "/api/v1/projects/"+proj.ID.String()+"/tasks", bytes.NewBufferString(`{"title":"Blocked"}`))
+	reqPostTask.Header.Set("Authorization", "Bearer "+readDocsPAT.PlainToken)
+	recPostTask := httptest.NewRecorder()
+	restMux.ServeHTTP(recPostTask, reqPostTask)
+	if recPostTask.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on POST tasks with docs:read PAT, got %d", recPostTask.Code)
+	}
+
+	// Filtered search: kind=task denied (403), kind=all returns only docs
+	reqSearchTask := httptest.NewRequest(http.MethodGet, "/api/v1/workspaces/"+ws.ID.String()+"/search?q=PRD&kind=task", nil)
+	reqSearchTask.Header.Set("Authorization", "Bearer "+readDocsPAT.PlainToken)
+	recSearchTask := httptest.NewRecorder()
+	restMux.ServeHTTP(recSearchTask, reqSearchTask)
+	if recSearchTask.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on search kind=task with docs:read PAT, got %d", recSearchTask.Code)
+	}
+
+	// 6. Stdio bridge forwarding to /mcp Streamable HTTP
+	searchSvc := search.NewService(pool, authSvc)
+	mcpSvc := mcpserver.NewService(mcpserver.Dependencies{
+		Pool:            pool,
+		AuthSvc:         authSvc,
+		DocsSvc:         docsSvc,
+		TasksSvc:        tasksSvc,
+		IntSvc:          intSvc,
+		SearchSvc:       searchSvc,
+		Enabled:         true,
+		RateLimitPerMin: 120,
+	})
+	mcpMux := http.NewServeMux()
+	mcpMux.Handle("/mcp", auth.AuthenticatePATOnlyMiddleware(pool)(http.HandlerFunc(mcpSvc.ServeHTTP)))
+	mcpTS := httptest.NewServer(mcpMux)
+	defer mcpTS.Close()
+
+	bridgeSrv, cleanup, err := buildStdioBridgeServer(ctx, normalizeMCPEndpoint(mcpTS.URL), readDocsPAT.PlainToken)
+	if err != nil {
+		t.Fatalf("buildStdioBridgeServer failed: %v", err)
+	}
+	defer cleanup()
+
+	srvTransport, cliTransport := mcp.NewInMemoryTransports()
+	bridgeSess, err := bridgeSrv.Connect(ctx, srvTransport, nil)
+	if err != nil {
+		t.Fatalf("bridge connect: %v", err)
+	}
+	defer func() { _ = bridgeSess.Close() }()
+
+	localClient := mcp.NewClient(&mcp.Implementation{Name: "stdio-test-client", Version: "1.0.0"}, nil)
+	cliSess, err := localClient.Connect(ctx, cliTransport, nil)
+	if err != nil {
+		t.Fatalf("local client connect to bridge: %v", err)
+	}
+	defer func() { _ = cliSess.Close() }()
+
+	bridgeTools, err := cliSess.ListTools(ctx, nil)
+	if err != nil || len(bridgeTools.Tools) != 16 {
+		t.Fatalf("expected 16 tools via stdio bridge, got %d (err=%v)", len(bridgeTools.Tools), err)
+	}
+	bridgeRes, err := cliSess.CallTool(ctx, &mcp.CallToolParams{Name: "get_workspace_context"})
+	if err != nil || bridgeRes.IsError {
+		t.Fatalf("stdio bridge CallTool get_workspace_context failed: err=%v res=%+v", err, bridgeRes)
+	}
+	if !strings.Contains(bridgeRes.Content[0].(*mcp.TextContent).Text, proj.Key) {
+		t.Fatalf("expected bridged workspace context to contain project key %s", proj.Key)
+	}
+}
+
+func TestSPAHandlerExcludesMCPAndWellKnown(t *testing.T) {
+	h := spaHandler()
+	for _, p := range []string{"/mcp", "/mcp/stream", "/.well-known/oauth-protected-resource"} {
+		req := httptest.NewRequest(http.MethodGet, p, nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("expected 404 from spaHandler for %s, got %d", p, rec.Code)
 		}
 	}
 }

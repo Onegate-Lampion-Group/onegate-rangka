@@ -78,17 +78,17 @@ func TestWorkspaceProjectAndStatusManagement(t *testing.T) {
 	}
 
 	// Member cannot update workspace
-	if _, err := svc.UpdateWorkspace(ctx, ws1.ID, memberUser.ID, "Hacked", ""); !errors.Is(err, ErrForbidden) {
+	if _, err := svc.UpdateWorkspace(ctx, ws1.ID, memberUser.ID, "Hacked", "", nil); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("expected ErrForbidden for member UpdateWorkspace, got %v", err)
 	}
 
 	// Admin cannot update workspace to duplicate slug
-	if _, err := svc.UpdateWorkspace(ctx, ws1.ID, adminUser.ID, "", ws2.Slug); !errors.Is(err, ErrConflict) {
+	if _, err := svc.UpdateWorkspace(ctx, ws1.ID, adminUser.ID, "", ws2.Slug, nil); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected ErrConflict for duplicate slug, got %v", err)
 	}
 
 	// Admin can update workspace name & slug
-	updatedWs, err := svc.UpdateWorkspace(ctx, ws1.ID, adminUser.ID, "Workspace One Updated", "ws-one-upd-"+suffix)
+	updatedWs, err := svc.UpdateWorkspace(ctx, ws1.ID, adminUser.ID, "Workspace One Updated", "ws-one-upd-"+suffix, nil)
 	if err != nil {
 		t.Fatalf("UpdateWorkspace by admin: %v", err)
 	}

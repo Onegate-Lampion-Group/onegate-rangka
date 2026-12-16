@@ -18,6 +18,7 @@ export interface Workspace {
   name: string;
   slug: string;
   role?: WorkspaceRole;
+  mcp_enabled?: boolean;
   created_at: string;
 }
 

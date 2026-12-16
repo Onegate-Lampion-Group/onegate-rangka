@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Bot,
   Check,
   Copy,
   KeyRound,
   Plus,
   Settings2,
+  Sparkles,
   Trash2,
   UserPlus,
   Users,
@@ -13,8 +15,15 @@ import {
 } from 'lucide-react';
 import { ApiError } from '../../../lib/api';
 import type { User, Workspace, WorkspaceRole } from '../../../types/global';
+import {
+  AI_PAT_PRESETS,
+  PAT_EXPIRY_OPTIONS,
+  PAT_SCOPE_OPTIONS,
+  computePATExpiryISO,
+} from '../mcpConfig';
 import { useWorkspaceManagement } from '../Workspaces.hooks';
-import type { PATItem } from '../Workspaces.types';
+import type { PATExpiryOption, PATItem } from '../Workspaces.types';
+import { MCPConnectionTab } from './MCPConnectionTab';
 
 export interface WorkspaceSettingsViewProps {
   open: boolean;
@@ -25,14 +34,7 @@ export interface WorkspaceSettingsViewProps {
   onWorkspaceDeleted: (workspaceId: string) => void;
 }
 
-type SettingsTab = 'general' | 'members' | 'pat';
-
-const AVAILABLE_SCOPES = [
-  { value: 'docs:read', label: 'Baca Dokumentasi' },
-  { value: 'docs:write', label: 'Tulis Dokumentasi' },
-  { value: 'tasks:read', label: 'Baca Tugas' },
-  { value: 'tasks:write', label: 'Tulis Tugas' },
-];
+type SettingsTab = 'general' | 'members' | 'pat' | 'mcp';
 
 const ROLE_LABELS: Record<WorkspaceRole, string> = {
   owner: 'Owner',
@@ -57,8 +59,13 @@ export function WorkspaceSettingsView({
   const {
     members,
     pats,
+    mcpInfo,
     loadingMembers,
     loadingPats,
+    loadingMcpInfo,
+    testingMcp,
+    togglingMcp,
+    loadMcpInfo,
     updateWorkspace,
     deleteWorkspace,
     addMember,
@@ -66,6 +73,8 @@ export function WorkspaceSettingsView({
     removeMember,
     createPAT,
     deletePAT,
+    testMcpConnection,
+    toggleMcpEnabled,
   } = useWorkspaceManagement(open ? workspace.id : undefined);
 
   // Tab Umum
@@ -83,6 +92,7 @@ export function WorkspaceSettingsView({
   // Tab PAT
   const [patName, setPatName] = useState('');
   const [patScopes, setPatScopes] = useState<string[]>(['docs:read', 'tasks:read']);
+  const [patExpiry, setPatExpiry] = useState<PATExpiryOption>('90d');
   const [creatingPat, setCreatingPat] = useState(false);
   const [newPatToken, setNewPatToken] = useState<PATItem | null>(null);
   const [copiedToken, setCopiedToken] = useState(false);
@@ -197,6 +207,7 @@ export function WorkspaceSettingsView({
         workspace_id: workspace.id,
         name: patName.trim(),
         scopes: patScopes.length > 0 ? patScopes : ['docs:read', 'tasks:read'],
+        expires_at: computePATExpiryISO(patExpiry),
       });
       setPatName('');
       setNewPatToken(created);
@@ -302,6 +313,21 @@ export function WorkspaceSettingsView({
           >
             <KeyRound className="h-3.5 w-3.5" />
             Token Akses (PAT)
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('mcp');
+              setFeedback(null);
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ${
+              activeTab === 'mcp'
+                ? 'bg-white text-blue-700 shadow-xs dark:bg-slate-800 dark:text-blue-400'
+                : 'text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Bot className="h-3.5 w-3.5" />
+            Koneksi AI (MCP)
           </button>
         </div>
 
@@ -533,7 +559,7 @@ export function WorkspaceSettingsView({
                 className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4"
               >
                 <div className="flex flex-wrap items-end gap-2">
-                  <div className="min-w-[220px] flex-1">
+                  <div className="min-w-[200px] flex-1">
                     <label className="mb-1 block text-xs font-semibold text-slate-700">
                       Nama Token
                     </label>
@@ -546,6 +572,23 @@ export function WorkspaceSettingsView({
                       className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
                     />
                   </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      Masa Berlaku
+                    </label>
+                    <select
+                      aria-label="Masa Berlaku Token"
+                      value={patExpiry}
+                      onChange={(e) => setPatExpiry(e.target.value as PATExpiryOption)}
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                    >
+                      {PAT_EXPIRY_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                   <button
                     type="submit"
                     disabled={creatingPat}
@@ -557,11 +600,31 @@ export function WorkspaceSettingsView({
                 </div>
 
                 <div>
+                  <span className="mb-1.5 flex items-center gap-1 text-[11px] font-semibold text-slate-600">
+                    <Sparkles className="h-3 w-3 text-blue-600" />
+                    Preset Scope AI
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    {AI_PAT_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => setPatScopes(preset.scopes)}
+                        title={preset.description}
+                        className="rounded-lg border border-blue-200 bg-blue-50/80 px-2.5 py-1 text-[11px] font-medium text-blue-700 hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-300"
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
                   <span className="mb-1.5 block text-[11px] font-semibold text-slate-600">
                     Izin Akses (Scopes)
                   </span>
                   <div className="flex flex-wrap gap-3">
-                    {AVAILABLE_SCOPES.map((sc) => (
+                    {PAT_SCOPE_OPTIONS.map((sc) => (
                       <label key={sc.value} className="inline-flex items-center gap-1.5 text-xs text-slate-700">
                         <input
                           type="checkbox"
@@ -605,6 +668,7 @@ export function WorkspaceSettingsView({
                       <th className="px-4 py-2.5">Nama</th>
                       <th className="px-4 py-2.5">Prefix</th>
                       <th className="px-4 py-2.5">Scopes</th>
+                      <th className="px-4 py-2.5">Kedaluwarsa</th>
                       <th className="px-4 py-2.5">Terakhir Dipakai</th>
                       <th className="px-4 py-2.5 text-right">Aksi</th>
                     </tr>
@@ -612,13 +676,13 @@ export function WorkspaceSettingsView({
                   <tbody className="divide-y divide-slate-200">
                     {loadingPats ? (
                       <tr>
-                        <td colSpan={5} className="px-4 py-6 text-center text-slate-500">
+                        <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
                           Memuat token akses...
                         </td>
                       </tr>
                     ) : pats.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="px-4 py-6 text-center text-slate-500">
+                        <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
                           Belum ada token akses di workspace ini.
                         </td>
                       </tr>
@@ -631,6 +695,11 @@ export function WorkspaceSettingsView({
                           </td>
                           <td className="px-4 py-2.5 text-slate-600">
                             {p.scopes.join(', ')}
+                          </td>
+                          <td className="px-4 py-2.5 text-slate-500">
+                            {p.expires_at
+                              ? new Date(p.expires_at).toLocaleDateString('id-ID')
+                              : 'Tanpa batas'}
                           </td>
                           <td className="px-4 py-2.5 text-slate-500">
                             {p.last_used_at
@@ -654,6 +723,38 @@ export function WorkspaceSettingsView({
                 </table>
               </div>
             </div>
+          )}
+
+          {activeTab === 'mcp' && (
+            <MCPConnectionTab
+              mcpInfo={mcpInfo}
+              loading={loadingMcpInfo}
+              testing={testingMcp}
+              toggling={togglingMcp}
+              canManage={canManage}
+              initialPreviewToken={newPatToken?.token}
+              onRefresh={loadMcpInfo}
+              onTestConnection={testMcpConnection}
+              onToggleEnabled={async (enabled) => {
+                setFeedback(null);
+                try {
+                  const updated = await toggleMcpEnabled(enabled);
+                  onWorkspaceUpdated(updated);
+                  setFeedback({
+                    type: 'success',
+                    message: enabled
+                      ? 'Koneksi AI (MCP) diaktifkan untuk workspace ini.'
+                      : 'Koneksi AI (MCP) dinonaktifkan untuk workspace ini.',
+                  });
+                } catch (err) {
+                  setFeedback({
+                    type: 'error',
+                    message: getErrorMsg(err, 'Gagal mengubah status MCP workspace.'),
+                  });
+                }
+              }}
+              onGoToPatTab={() => setActiveTab('pat')}
+            />
           )}
         </div>
       </div>

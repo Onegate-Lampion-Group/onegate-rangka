@@ -58,6 +58,10 @@ func (h *Handler) UpsertGit(w http.ResponseWriter, r *http.Request) {
 	}
 	gi, err := h.svc.UpsertGitIntegration(r.Context(), projID, au.ID, req.Provider, req.RepoFullName, req.WebhookSecret, req.AccessToken)
 	if err != nil {
+		if errors.Is(err, auth.ErrForbidden) {
+			httpx.WriteError(w, http.StatusForbidden, "Akses ditolak")
+			return
+		}
 		httpx.WriteError(w, http.StatusInternalServerError, "Gagal menyimpan integrasi Git")
 		return
 	}
@@ -84,6 +88,10 @@ func (h *Handler) UpsertCI(w http.ResponseWriter, r *http.Request) {
 	}
 	ciCfg, err := h.svc.UpsertCIIntegration(r.Context(), projID, au.ID, req.Provider, req.BaseURL, req.ExternalRepoID, req.APIToken, req.WebhookSecret)
 	if err != nil {
+		if errors.Is(err, auth.ErrForbidden) {
+			httpx.WriteError(w, http.StatusForbidden, "Akses ditolak")
+			return
+		}
 		httpx.WriteError(w, http.StatusInternalServerError, "Gagal menyimpan integrasi CI")
 		return
 	}
@@ -125,6 +133,10 @@ func (h *Handler) GetTaskGitAndCI(w http.ResponseWriter, r *http.Request) {
 	}
 	g, c, err := h.svc.GetTaskGitAndCI(r.Context(), taskID, au.ID)
 	if err != nil {
+		if errors.Is(err, auth.ErrNotFound) {
+			httpx.WriteError(w, http.StatusNotFound, "Task tidak ditemukan")
+			return
+		}
 		httpx.WriteError(w, http.StatusForbidden, "Akses ditolak")
 		return
 	}
@@ -145,6 +157,10 @@ func (h *Handler) RerunPipeline(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.svc.RerunPipeline(r.Context(), runID, au.ID); err != nil {
+		if errors.Is(err, auth.ErrForbidden) {
+			httpx.WriteError(w, http.StatusForbidden, "Akses ditolak")
+			return
+		}
 		httpx.WriteError(w, http.StatusBadGateway, err.Error())
 		return
 	}
@@ -161,6 +177,10 @@ func (h *Handler) GetPipelineLogs(w http.ResponseWriter, r *http.Request) {
 	stepID := r.PathValue("stepId")
 	rc, err := h.svc.GetPipelineLogs(r.Context(), runID, au.ID, stepID)
 	if err != nil {
+		if errors.Is(err, auth.ErrForbidden) {
+			httpx.WriteError(w, http.StatusForbidden, "Akses ditolak")
+			return
+		}
 		httpx.WriteError(w, http.StatusBadGateway, err.Error())
 		return
 	}

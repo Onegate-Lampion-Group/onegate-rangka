@@ -121,7 +121,7 @@ func (h *Handler) ListPATs(w http.ResponseWriter, r *http.Request) {
 	au, _ := UserFromContext(r.Context())
 	pats, err := h.svc.ListPATs(r.Context(), au.ID)
 	if err != nil {
-		httpx.WriteError(w, http.StatusInternalServerError, "Gagal memuat daftar PAT")
+		writeServiceErr(w, err)
 		return
 	}
 	if pats == nil {
@@ -183,14 +183,15 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Name string `json:"name"`
-		Slug string `json:"slug"`
+		Name       string `json:"name"`
+		Slug       string `json:"slug"`
+		MCPEnabled *bool  `json:"mcp_enabled"`
 	}
 	if err := httpx.DecodeJSON(r, &req); err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, "Format JSON tidak valid")
 		return
 	}
-	ws, err := h.svc.UpdateWorkspace(r.Context(), wsID, au.ID, req.Name, req.Slug)
+	ws, err := h.svc.UpdateWorkspace(r.Context(), wsID, au.ID, req.Name, req.Slug, req.MCPEnabled)
 	if err != nil {
 		writeServiceErr(w, err)
 		return

@@ -75,29 +75,44 @@ func NewService(pool *pgxpool.Pool, authSvc *auth.Service) *Service {
 }
 
 func (s *Service) List(ctx context.Context, workspaceID uuid.UUID, projectID *uuid.UUID, userID uuid.UUID) ([]Document, error) {
+	return s.ListFiltered(ctx, workspaceID, projectID, "", "", userID)
+}
+
+func (s *Service) ListFiltered(ctx context.Context, workspaceID uuid.UUID, projectID *uuid.UUID, docType, status string, userID uuid.UUID) ([]Document, error) {
+	if err := auth.RequireScope(ctx, auth.ScopeDocsRead); err != nil {
+		return nil, err
+	}
 	if _, err := s.authSvc.RequireRole(ctx, workspaceID, userID, "viewer"); err != nil {
 		return nil, err
 	}
 
-	var rows pgx.Rows
-	var err error
+	var args []any
+	args = append(args, workspaceID)
+	var conds []string
+	conds = append(conds, "workspace_id = $1", "deleted_at IS NULL")
+
 	if projectID != nil {
-		rows, err = s.pool.Query(ctx, `
-			SELECT id, workspace_id, project_id, parent_id, title, slug, doc_type, status,
-			       content_json, content_md, current_version, created_by, updated_by, created_at, updated_at
-			FROM documents
-			WHERE workspace_id = $1 AND (project_id = $2 OR project_id IS NULL) AND deleted_at IS NULL
-			ORDER BY updated_at DESC
-		`, workspaceID, *projectID)
-	} else {
-		rows, err = s.pool.Query(ctx, `
-			SELECT id, workspace_id, project_id, parent_id, title, slug, doc_type, status,
-			       content_json, content_md, current_version, created_by, updated_by, created_at, updated_at
-			FROM documents
-			WHERE workspace_id = $1 AND deleted_at IS NULL
-			ORDER BY updated_at DESC
-		`, workspaceID)
+		args = append(args, *projectID)
+		conds = append(conds, fmt.Sprintf("(project_id = $%d OR project_id IS NULL)", len(args)))
 	}
+	if dt := strings.TrimSpace(docType); dt != "" {
+		args = append(args, dt)
+		conds = append(conds, fmt.Sprintf("doc_type = $%d", len(args)))
+	}
+	if st := strings.TrimSpace(status); st != "" {
+		args = append(args, st)
+		conds = append(conds, fmt.Sprintf("status = $%d", len(args)))
+	}
+
+	query := fmt.Sprintf(`
+		SELECT id, workspace_id, project_id, parent_id, title, slug, doc_type, status,
+		       content_json, content_md, current_version, created_by, updated_by, created_at, updated_at
+		FROM documents
+		WHERE %s
+		ORDER BY updated_at DESC
+	`, strings.Join(conds, " AND "))
+
+	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +132,35 @@ func (s *Service) List(ctx context.Context, workspaceID uuid.UUID, projectID *uu
 	return out, rows.Err()
 }
 
-func (s *Service) GetByID(ctx context.Context, docID, userID uuid.UUID) (Document, error) {
+func (s *Service) GetBySlug(ctx context.Context, workspaceID uuid.UUID, slug string, userID uuid.UUID) (Document, error) {
+	if err := auth.RequireScope(ctx, auth.ScopeDocsRead); err != nil {
+		return Document{}, err
+	}
+	if _, err := s.authSvc.RequireRole(ctx, workspaceID, userID, "viewer"); err != nil {
+		return Document{}, err
+	}
+	var d Document
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, workspace_id, project_id, parent_id, title, slug, doc_type, status,
+		       content_json, content_md, current_version, created_by, updated_by, created_at, updated_at
+		FROM documents
+		WHERE workspace_id = $1 AND slug = $2 AND deleted_at IS NULL
+		ORDER BY updated_at DESC
+		LIMIT 1
+	`, workspaceID, strings.TrimSpace(slug)).Scan(
+		&d.ID, &d.WorkspaceID, &d.ProjectID, &d.ParentID, &d.Title, &d.Slug, &d.DocType, &d.Status,
+		&d.ContentJSON, &d.ContentMD, &d.CurrentVersion, &d.CreatedBy, &d.UpdatedBy, &d.CreatedAt, &d.UpdatedAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Document{}, ErrNotFound
+		}
+		return Document{}, err
+	}
+	return d, nil
+}
+
+func (s *Service) getByIDInternal(ctx context.Context, docID uuid.UUID) (Document, error) {
 	var d Document
 	err := s.pool.QueryRow(ctx, `
 		SELECT id, workspace_id, project_id, parent_id, title, slug, doc_type, status,
@@ -132,6 +175,17 @@ func (s *Service) GetByID(ctx context.Context, docID, userID uuid.UUID) (Documen
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Document{}, ErrNotFound
 		}
+		return Document{}, err
+	}
+	return d, nil
+}
+
+func (s *Service) GetByID(ctx context.Context, docID, userID uuid.UUID) (Document, error) {
+	if err := auth.RequireScope(ctx, auth.ScopeDocsRead); err != nil {
+		return Document{}, err
+	}
+	d, err := s.getByIDInternal(ctx, docID)
+	if err != nil {
 		return Document{}, err
 	}
 	if _, err := s.authSvc.RequireRole(ctx, d.WorkspaceID, userID, "viewer"); err != nil {
@@ -152,6 +206,9 @@ type CreateDocInput struct {
 }
 
 func (s *Service) Create(ctx context.Context, userID uuid.UUID, in CreateDocInput) (Document, error) {
+	if err := auth.RequireScope(ctx, auth.ScopeDocsWrite); err != nil {
+		return Document{}, err
+	}
 	if _, err := s.authSvc.RequireRole(ctx, in.WorkspaceID, userID, "member"); err != nil {
 		return Document{}, err
 	}
@@ -159,7 +216,15 @@ func (s *Service) Create(ctx context.Context, userID uuid.UUID, in CreateDocInpu
 		in.DocType = "general"
 	}
 	if len(in.ContentJSON) == 0 {
-		in.ContentJSON = json.RawMessage(`{"type":"doc","content":[]}`)
+		if strings.TrimSpace(in.ContentMD) != "" {
+			generated, err := MarkdownToTiptap(in.ContentMD)
+			if err != nil {
+				return Document{}, err
+			}
+			in.ContentJSON = generated
+		} else {
+			in.ContentJSON = json.RawMessage(`{"type":"doc","content":[]}`)
+		}
 	}
 	if in.Slug == "" {
 		in.Slug = slugify(in.Title)
@@ -213,7 +278,10 @@ type UpdateDocInput struct {
 }
 
 func (s *Service) Update(ctx context.Context, docID, userID uuid.UUID, in UpdateDocInput) (Document, error) {
-	existing, err := s.GetByID(ctx, docID, userID)
+	if err := auth.RequireScope(ctx, auth.ScopeDocsWrite); err != nil {
+		return Document{}, err
+	}
+	existing, err := s.getByIDInternal(ctx, docID)
 	if err != nil {
 		return Document{}, err
 	}
@@ -238,12 +306,23 @@ func (s *Service) Update(ctx context.Context, docID, userID uuid.UUID, in Update
 		status = *in.Status
 	}
 	contentJSON := existing.ContentJSON
+	contentMD := existing.ContentMD
 	if len(in.ContentJSON) > 0 {
 		contentJSON = in.ContentJSON
-	}
-	contentMD := existing.ContentMD
-	if in.ContentMD != nil {
+		if in.ContentMD != nil {
+			contentMD = *in.ContentMD
+		}
+	} else if in.ContentMD != nil {
 		contentMD = *in.ContentMD
+		newAST, err := MarkdownToTiptap(contentMD)
+		if err != nil {
+			return Document{}, err
+		}
+		matched, err := MatchBlocksTwoPass(existing.ContentJSON, newAST)
+		if err != nil {
+			return Document{}, err
+		}
+		contentJSON = matched
 	}
 
 	tx, err := s.pool.Begin(ctx)
@@ -296,7 +375,10 @@ func (s *Service) Update(ctx context.Context, docID, userID uuid.UUID, in Update
 }
 
 func (s *Service) SoftDelete(ctx context.Context, docID, userID uuid.UUID) error {
-	existing, err := s.GetByID(ctx, docID, userID)
+	if err := auth.RequireScope(ctx, auth.ScopeDocsWrite); err != nil {
+		return err
+	}
+	existing, err := s.getByIDInternal(ctx, docID)
 	if err != nil {
 		return err
 	}
@@ -360,7 +442,10 @@ func (s *Service) ListComments(ctx context.Context, docID, userID uuid.UUID) ([]
 }
 
 func (s *Service) AddComment(ctx context.Context, docID, userID uuid.UUID, blockID, parentID *uuid.UUID, body string, mentions []uuid.UUID) (DocumentComment, error) {
-	doc, err := s.GetByID(ctx, docID, userID)
+	if err := auth.RequireScope(ctx, auth.ScopeDocsWrite); err != nil {
+		return DocumentComment{}, err
+	}
+	doc, err := s.getByIDInternal(ctx, docID)
 	if err != nil {
 		return DocumentComment{}, err
 	}
@@ -382,7 +467,10 @@ func (s *Service) AddComment(ctx context.Context, docID, userID uuid.UUID, block
 }
 
 func (s *Service) ResolveComment(ctx context.Context, docID, commentID, userID uuid.UUID, resolved bool) error {
-	doc, err := s.GetByID(ctx, docID, userID)
+	if err := auth.RequireScope(ctx, auth.ScopeDocsWrite); err != nil {
+		return err
+	}
+	doc, err := s.getByIDInternal(ctx, docID)
 	if err != nil {
 		return err
 	}

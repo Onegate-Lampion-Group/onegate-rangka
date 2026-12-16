@@ -17,6 +17,7 @@ import (
 	"github.com/rangka/api/internal/docs"
 	"github.com/rangka/api/internal/httpx"
 	"github.com/rangka/api/internal/integration"
+	mcpserver "github.com/rangka/api/internal/mcp"
 	"github.com/rangka/api/internal/notifications"
 	"github.com/rangka/api/internal/realtime"
 	"github.com/rangka/api/internal/search"
@@ -32,6 +33,9 @@ func main() {
 			return
 		case "seed":
 			runSeed()
+			return
+		case "mcp-stdio":
+			runMCPStdio()
 			return
 		}
 	}
@@ -84,6 +88,18 @@ func main() {
 	intHandler := integration.NewHandler(intSvc)
 
 	searchHandler := search.NewHandler(pool, authSvc)
+	searchSvc := search.NewService(pool, authSvc)
+
+	mcpSvc := mcpserver.NewService(mcpserver.Dependencies{
+		Pool:            pool,
+		AuthSvc:         authSvc,
+		DocsSvc:         docsSvc,
+		TasksSvc:        tasksSvc,
+		IntSvc:          intSvc,
+		SearchSvc:       searchSvc,
+		Enabled:         cfg.MCPEnabled,
+		RateLimitPerMin: cfg.MCPRateLimitPerMin,
+	})
 
 	mux := http.NewServeMux()
 
@@ -110,9 +126,11 @@ func main() {
 		})
 	})
 
-	// Rate-limited Auth & Webhook routes
+	// Rate-limited Auth, Webhook & MCP routes
 	authRL := auth.RateLimitMiddleware(rdb, "auth", 30, time.Minute)
 	webhookRL := auth.RateLimitMiddleware(rdb, "webhook", 120, time.Minute)
+	mcpRL := auth.MCPRateLimitMiddleware(rdb, "mcp", cfg.MCPRateLimitPerMin, time.Minute)
+	requirePATOnly := auth.AuthenticatePATOnlyMiddleware(pool)
 
 	mux.Handle("POST /api/v1/auth/register", authRL(http.HandlerFunc(authHandler.Register)))
 	mux.Handle("POST /api/v1/auth/login", authRL(http.HandlerFunc(authHandler.Login)))
@@ -192,6 +210,11 @@ func main() {
 	mux.Handle("POST /api/v1/projects/{projectId}/integrations/ci", requireAuth(http.HandlerFunc(intHandler.UpsertCI)))
 	mux.Handle("POST /api/v1/ci/runs/{runId}/rerun", requireAuth(http.HandlerFunc(intHandler.RerunPipeline)))
 	mux.Handle("GET /api/v1/ci/runs/{runId}/steps/{stepId}/logs", requireAuth(http.HandlerFunc(intHandler.GetPipelineLogs)))
+
+	// MCP Streamable HTTP & Workspace AI Settings Helpers
+	mux.Handle("/mcp", mcpRL(requirePATOnly(http.HandlerFunc(mcpSvc.ServeHTTP))))
+	mux.Handle("GET /api/v1/workspaces/{workspaceId}/mcp/info", requireAuth(http.HandlerFunc(mcpSvc.GetInfo)))
+	mux.Handle("POST /api/v1/workspaces/{workspaceId}/mcp/test", authRL(requireAuth(http.HandlerFunc(mcpSvc.TestConnection))))
 
 	// Embedded static web SPA (for single-binary distroless deployment)
 	mux.Handle("/", spaHandler())

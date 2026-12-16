@@ -55,6 +55,7 @@ func (h *Handler) CreateTask(w http.ResponseWriter, r *http.Request) {
 		Title           string          `json:"title"`
 		DescriptionJSON json.RawMessage `json:"description_json"`
 		DescriptionText string          `json:"description_text"`
+		DescriptionMD   string          `json:"description_md"`
 		StatusID        *uuid.UUID      `json:"status_id"`
 		Priority        string          `json:"priority"`
 		StoryPoints     *int            `json:"story_points"`
@@ -84,6 +85,7 @@ func (h *Handler) CreateTask(w http.ResponseWriter, r *http.Request) {
 		Title:           req.Title,
 		DescriptionJSON: req.DescriptionJSON,
 		DescriptionText: req.DescriptionText,
+		DescriptionMD:   req.DescriptionMD,
 		StatusID:        req.StatusID,
 		Priority:        req.Priority,
 		StoryPoints:     req.StoryPoints,
@@ -121,6 +123,7 @@ func (h *Handler) UpdateTask(w http.ResponseWriter, r *http.Request) {
 		Title           *string         `json:"title"`
 		DescriptionJSON json.RawMessage `json:"description_json"`
 		DescriptionText *string         `json:"description_text"`
+		DescriptionMD   *string         `json:"description_md"`
 		StatusID        *uuid.UUID      `json:"status_id"`
 		SprintID        *uuid.UUID      `json:"sprint_id"`
 		ClearSprint     bool            `json:"clear_sprint"`
@@ -144,6 +147,7 @@ func (h *Handler) UpdateTask(w http.ResponseWriter, r *http.Request) {
 		Title:           req.Title,
 		DescriptionJSON: req.DescriptionJSON,
 		DescriptionText: req.DescriptionText,
+		DescriptionMD:   req.DescriptionMD,
 		StatusID:        req.StatusID,
 		SprintID:        req.SprintID,
 		ClearSprint:     req.ClearSprint,

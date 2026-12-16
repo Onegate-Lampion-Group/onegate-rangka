@@ -514,6 +514,48 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/Task'
+  /api/v1/workspaces/{workspaceId}/mcp/info:
+    get:
+      summary: Get workspace MCP configuration, tool catalog, and recent audit logs
+      operationId: getWorkspaceMCPInfo
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MCPInfoResponse'
+  /api/v1/workspaces/{workspaceId}/mcp/test:
+    post:
+      summary: Test in-process MCP handshake and optional PAT binding
+      operationId: testWorkspaceMCPConnection
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TestMCPRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TestMCPResponse'
 components:
   schemas:
     HealthResponse:
@@ -595,6 +637,8 @@ components:
           type: string
         role:
           $ref: '#/components/schemas/WorkspaceRole'
+        mcp_enabled:
+          type: boolean
         created_at:
           type: string
           format: date-time
@@ -613,6 +657,8 @@ components:
           type: string
         slug:
           type: string
+        mcp_enabled:
+          type: boolean
     DeleteWorkspaceRequest:
       type: object
       required: [confirm_slug]
@@ -633,6 +679,8 @@ components:
           type: string
         role:
           $ref: '#/components/schemas/WorkspaceRole'
+        mcp_enabled:
+          type: boolean
         created_at:
           type: string
           format: date-time
@@ -651,6 +699,18 @@ components:
       properties:
         role:
           $ref: '#/components/schemas/WorkspaceRole'
+    PATScope:
+      type: string
+      enum:
+        - docs:read
+        - docs:write
+        - tasks:read
+        - tasks:write
+        - search:read
+        - sprints:read
+        - sprints:write
+        - git_ci:read
+        - projects:read
     PAT:
       type: object
       required: [id, workspace_id, name, token_prefix, scopes, created_at]
@@ -668,7 +728,7 @@ components:
         scopes:
           type: array
           items:
-            type: string
+            $ref: '#/components/schemas/PATScope'
         expires_at:
           type: string
           format: date-time
@@ -694,7 +754,7 @@ components:
         scopes:
           type: array
           items:
-            type: string
+            $ref: '#/components/schemas/PATScope'
         expires_at:
           type: string
           format: date-time
@@ -900,3 +960,109 @@ components:
         updated_at:
           type: string
           format: date-time
+    MCPToolMode:
+      type: string
+      enum: [read, write]
+    MCPAuditStatus:
+      type: string
+      enum: [ok, error, denied]
+    MCPToolInfo:
+      type: object
+      required: [name, description, required_scopes, min_role, mode]
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        required_scopes:
+          type: array
+          items:
+            type: string
+        min_role:
+          $ref: '#/components/schemas/WorkspaceRole'
+        mode:
+          $ref: '#/components/schemas/MCPToolMode'
+    MCPAuditLogEntry:
+      type: object
+      required: [id, workspace_id, token_name, token_prefix, user_name, method, tool_name, status, error_code, duration_ms, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        workspace_id:
+          type: string
+          format: uuid
+        pat_id:
+          type: string
+          format: uuid
+          nullable: true
+        token_name:
+          type: string
+        token_prefix:
+          type: string
+        user_id:
+          type: string
+          format: uuid
+          nullable: true
+        user_name:
+          type: string
+        method:
+          type: string
+        tool_name:
+          type: string
+        status:
+          $ref: '#/components/schemas/MCPAuditStatus'
+        error_code:
+          type: string
+        duration_ms:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+    MCPInfoResponse:
+      type: object
+      required: [enabled, server_enabled, workspace_enabled, endpoint_path, rate_limit_per_min, tools, audit_logs]
+      properties:
+        enabled:
+          type: boolean
+        server_enabled:
+          type: boolean
+        workspace_enabled:
+          type: boolean
+        endpoint_path:
+          type: string
+        rate_limit_per_min:
+          type: integer
+        tools:
+          type: array
+          items:
+            $ref: '#/components/schemas/MCPToolInfo'
+        audit_logs:
+          type: array
+          items:
+            $ref: '#/components/schemas/MCPAuditLogEntry'
+    TestMCPRequest:
+      type: object
+      properties:
+        pat:
+          type: string
+    TestMCPResponse:
+      type: object
+      required: [ok, server_name, server_version, protocol_version, tools_count, resources_count, prompts_count, message]
+      properties:
+        ok:
+          type: boolean
+        server_name:
+          type: string
+        server_version:
+          type: string
+        protocol_version:
+          type: string
+        tools_count:
+          type: integer
+        resources_count:
+          type: integer
+        prompts_count:
+          type: integer
+        message:
+          type: string

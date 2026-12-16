@@ -43,11 +43,12 @@ type User struct {
 }
 
 type Workspace struct {
-	ID        uuid.UUID `json:"id"`
-	Name      string    `json:"name"`
-	Slug      string    `json:"slug"`
-	Role      string    `json:"role,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
+	ID         uuid.UUID `json:"id"`
+	Name       string    `json:"name"`
+	Slug       string    `json:"slug"`
+	Role       string    `json:"role,omitempty"`
+	MCPEnabled bool      `json:"mcp_enabled"`
+	CreatedAt  time.Time `json:"created_at"`
 }
 
 type Project struct {
@@ -157,8 +158,19 @@ func (s *Service) GetUserByID(ctx context.Context, userID uuid.UUID) (User, erro
 }
 
 func (s *Service) CreatePAT(ctx context.Context, userID, workspaceID uuid.UUID, name string, scopes []string, expiresAt *time.Time) (PAT, error) {
+	if err := RequireSessionOrInternal(ctx); err != nil {
+		return PAT{}, err
+	}
 	if _, err := s.RequireRole(ctx, workspaceID, userID, "viewer"); err != nil {
 		return PAT{}, err
+	}
+	normalizedScopes, err := ValidateAndNormalizeScopes(scopes)
+	if err != nil {
+		return PAT{}, err
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return PAT{}, ErrInvalidInput
 	}
 	rawBytes := make([]byte, 32)
 	if _, err := rand.Read(rawBytes); err != nil {
@@ -168,16 +180,13 @@ func (s *Service) CreatePAT(ctx context.Context, userID, workspaceID uuid.UUID, 
 	prefix := plainToken[:12]
 	sum := sha256.Sum256([]byte(plainToken))
 	hashHex := hex.EncodeToString(sum[:])
-	if len(scopes) == 0 {
-		scopes = []string{"docs:read", "tasks:read"}
-	}
 
 	var p PAT
-	err := s.pool.QueryRow(ctx, `
+	err = s.pool.QueryRow(ctx, `
 		INSERT INTO personal_access_tokens (user_id, workspace_id, name, token_prefix, token_hash, scopes, expires_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		RETURNING id, workspace_id, name, token_prefix, scopes, expires_at, last_used_at, created_at
-	`, userID, workspaceID, name, prefix, hashHex, scopes, expiresAt).Scan(
+	`, userID, workspaceID, name, prefix, hashHex, normalizedScopes, expiresAt).Scan(
 		&p.ID, &p.WorkspaceID, &p.Name, &p.TokenPrefix, &p.Scopes, &p.ExpiresAt, &p.LastUsedAt, &p.CreatedAt,
 	)
 	if err != nil {
@@ -188,6 +197,9 @@ func (s *Service) CreatePAT(ctx context.Context, userID, workspaceID uuid.UUID, 
 }
 
 func (s *Service) ListPATs(ctx context.Context, userID uuid.UUID) ([]PAT, error) {
+	if err := RequireSessionOrInternal(ctx); err != nil {
+		return nil, err
+	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, workspace_id, name, token_prefix, scopes, expires_at, last_used_at, created_at
 		FROM personal_access_tokens
@@ -211,6 +223,9 @@ func (s *Service) ListPATs(ctx context.Context, userID uuid.UUID) ([]PAT, error)
 }
 
 func (s *Service) DeletePAT(ctx context.Context, userID, patID uuid.UUID) error {
+	if err := RequireSessionOrInternal(ctx); err != nil {
+		return err
+	}
 	ct, err := s.pool.Exec(ctx, `DELETE FROM personal_access_tokens WHERE id = $1 AND user_id = $2`, patID, userID)
 	if err != nil {
 		return err
@@ -238,6 +253,9 @@ func RoleRank(role string) int {
 }
 
 func (s *Service) RequireRole(ctx context.Context, workspaceID, userID uuid.UUID, minRole string) (string, error) {
+	if pat, ok := PATFromContext(ctx); ok && pat.WorkspaceID != workspaceID {
+		return "", ErrForbidden
+	}
 	var role string
 	err := s.pool.QueryRow(ctx, `
 		SELECT role FROM workspace_members WHERE workspace_id = $1 AND user_id = $2
@@ -269,6 +287,9 @@ func (s *Service) RequireProjectRole(ctx context.Context, projectID, userID uuid
 		}
 		return uuid.Nil, "", err
 	}
+	if pat, ok := PATFromContext(ctx); ok && pat.WorkspaceID != wsID {
+		return uuid.Nil, "", ErrForbidden
+	}
 	if RoleRank(role) < RoleRank(minRole) {
 		return uuid.Nil, "", ErrForbidden
 	}
@@ -276,8 +297,9 @@ func (s *Service) RequireProjectRole(ctx context.Context, projectID, userID uuid
 }
 
 func (s *Service) ListWorkspaces(ctx context.Context, userID uuid.UUID) ([]Workspace, error) {
+	pat, hasPAT := PATFromContext(ctx)
 	rows, err := s.pool.Query(ctx, `
-		SELECT w.id, w.name, w.slug, wm.role, w.created_at
+		SELECT w.id, w.name, w.slug, wm.role, w.mcp_enabled, w.created_at
 		FROM workspaces w
 		JOIN workspace_members wm ON wm.workspace_id = w.id
 		WHERE wm.user_id = $1 AND w.deleted_at IS NULL
@@ -291,8 +313,11 @@ func (s *Service) ListWorkspaces(ctx context.Context, userID uuid.UUID) ([]Works
 	var out []Workspace
 	for rows.Next() {
 		var w Workspace
-		if err := rows.Scan(&w.ID, &w.Name, &w.Slug, &w.Role, &w.CreatedAt); err != nil {
+		if err := rows.Scan(&w.ID, &w.Name, &w.Slug, &w.Role, &w.MCPEnabled, &w.CreatedAt); err != nil {
 			return nil, err
+		}
+		if hasPAT && w.ID != pat.WorkspaceID {
+			continue
 		}
 		out = append(out, w)
 	}
@@ -300,6 +325,9 @@ func (s *Service) ListWorkspaces(ctx context.Context, userID uuid.UUID) ([]Works
 }
 
 func (s *Service) CreateWorkspace(ctx context.Context, userID uuid.UUID, name, slug string) (Workspace, error) {
+	if err := RequireSessionOrInternal(ctx); err != nil {
+		return Workspace{}, err
+	}
 	name = strings.TrimSpace(name)
 	slug = strings.TrimSpace(strings.ToLower(slug))
 	if name == "" || slug == "" {
@@ -315,8 +343,8 @@ func (s *Service) CreateWorkspace(ctx context.Context, userID uuid.UUID, name, s
 	err = tx.QueryRow(ctx, `
 		INSERT INTO workspaces (name, slug)
 		VALUES ($1, $2)
-		RETURNING id, name, slug, created_at
-	`, name, slug).Scan(&w.ID, &w.Name, &w.Slug, &w.CreatedAt)
+		RETURNING id, name, slug, mcp_enabled, created_at
+	`, name, slug).Scan(&w.ID, &w.Name, &w.Slug, &w.MCPEnabled, &w.CreatedAt)
 	if err != nil {
 		if strings.Contains(err.Error(), "duplicate key") {
 			return Workspace{}, ErrConflict
@@ -347,7 +375,131 @@ type WorkspaceMember struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+type WorkspaceContextProject struct {
+	Project  Project         `json:"project"`
+	Statuses []ProjectStatus `json:"statuses"`
+}
+
+type WorkspaceContextMember struct {
+	UserID uuid.UUID `json:"user_id"`
+	Name   string    `json:"name"`
+	Role   string    `json:"role"`
+}
+
+type WorkspaceContextData struct {
+	Workspace Workspace                 `json:"workspace"`
+	Projects  []WorkspaceContextProject `json:"projects"`
+	Members   []WorkspaceContextMember  `json:"members"`
+}
+
+// GetWorkspaceContext returns workspace metadata, projects with statuses, and members for any valid workspace viewer.
+func (s *Service) GetWorkspaceContext(ctx context.Context, workspaceID, userID uuid.UUID) (WorkspaceContextData, error) {
+	role, err := s.RequireRole(ctx, workspaceID, userID, "viewer")
+	if err != nil {
+		return WorkspaceContextData{}, err
+	}
+
+	var ws Workspace
+	err = s.pool.QueryRow(ctx, `
+		SELECT id, name, slug, mcp_enabled, created_at FROM workspaces WHERE id = $1 AND deleted_at IS NULL
+	`, workspaceID).Scan(&ws.ID, &ws.Name, &ws.Slug, &ws.MCPEnabled, &ws.CreatedAt)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return WorkspaceContextData{}, ErrNotFound
+		}
+		return WorkspaceContextData{}, err
+	}
+	ws.Role = role
+
+	pRows, err := s.pool.Query(ctx, `
+		SELECT id, workspace_id, key, name, story_point_scale, task_seq, created_at
+		FROM projects
+		WHERE workspace_id = $1 AND deleted_at IS NULL
+		ORDER BY created_at ASC
+	`, workspaceID)
+	if err != nil {
+		return WorkspaceContextData{}, err
+	}
+	defer pRows.Close()
+
+	var projects []Project
+	for pRows.Next() {
+		var p Project
+		if err := pRows.Scan(&p.ID, &p.WorkspaceID, &p.Key, &p.Name, &p.StoryPointScale, &p.TaskSeq, &p.CreatedAt); err != nil {
+			return WorkspaceContextData{}, err
+		}
+		projects = append(projects, p)
+	}
+	if err := pRows.Err(); err != nil {
+		return WorkspaceContextData{}, err
+	}
+
+	ctxProjects := make([]WorkspaceContextProject, 0, len(projects))
+	for _, p := range projects {
+		stRows, err := s.pool.Query(ctx, `
+			SELECT id, project_id, name, slug, category, position, color
+			FROM project_statuses
+			WHERE project_id = $1
+			ORDER BY position ASC
+		`, p.ID)
+		if err != nil {
+			return WorkspaceContextData{}, err
+		}
+		statuses := make([]ProjectStatus, 0)
+		for stRows.Next() {
+			var st ProjectStatus
+			if err := stRows.Scan(&st.ID, &st.ProjectID, &st.Name, &st.Slug, &st.Category, &st.Position, &st.Color); err != nil {
+				stRows.Close()
+				return WorkspaceContextData{}, err
+			}
+			statuses = append(statuses, st)
+		}
+		if err := stRows.Err(); err != nil {
+			stRows.Close()
+			return WorkspaceContextData{}, err
+		}
+		stRows.Close()
+		ctxProjects = append(ctxProjects, WorkspaceContextProject{
+			Project:  p,
+			Statuses: statuses,
+		})
+	}
+
+	mRows, err := s.pool.Query(ctx, `
+		SELECT u.id, u.name, wm.role
+		FROM workspace_members wm
+		JOIN users u ON u.id = wm.user_id
+		WHERE wm.workspace_id = $1
+		ORDER BY wm.created_at ASC
+	`, workspaceID)
+	if err != nil {
+		return WorkspaceContextData{}, err
+	}
+	defer mRows.Close()
+
+	members := make([]WorkspaceContextMember, 0)
+	for mRows.Next() {
+		var m WorkspaceContextMember
+		if err := mRows.Scan(&m.UserID, &m.Name, &m.Role); err != nil {
+			return WorkspaceContextData{}, err
+		}
+		members = append(members, m)
+	}
+	if err := mRows.Err(); err != nil {
+		return WorkspaceContextData{}, err
+	}
+
+	return WorkspaceContextData{
+		Workspace: ws,
+		Projects:  ctxProjects,
+		Members:   members,
+	}, nil
+}
+
 func (s *Service) ListWorkspaceMembers(ctx context.Context, workspaceID, actorID uuid.UUID) ([]WorkspaceMember, error) {
+	if err := RequireScope(ctx, ScopeProjectsRead); err != nil {
+		return nil, err
+	}
 	if _, err := s.RequireRole(ctx, workspaceID, actorID, "viewer"); err != nil {
 		return nil, err
 	}
@@ -374,6 +526,9 @@ func (s *Service) ListWorkspaceMembers(ctx context.Context, workspaceID, actorID
 }
 
 func (s *Service) AddWorkspaceMember(ctx context.Context, workspaceID, actorID uuid.UUID, email, role string) (WorkspaceMember, error) {
+	if err := RequireSessionOrInternal(ctx); err != nil {
+		return WorkspaceMember{}, err
+	}
 	if _, err := s.RequireRole(ctx, workspaceID, actorID, "admin"); err != nil {
 		return WorkspaceMember{}, err
 	}
@@ -406,21 +561,25 @@ func (s *Service) AddWorkspaceMember(ctx context.Context, workspaceID, actorID u
 	}, nil
 }
 
-func (s *Service) UpdateWorkspace(ctx context.Context, workspaceID, actorID uuid.UUID, name, slug string) (Workspace, error) {
+func (s *Service) UpdateWorkspace(ctx context.Context, workspaceID, actorID uuid.UUID, name, slug string, mcpEnabled *bool) (Workspace, error) {
+	if err := RequireSessionOrInternal(ctx); err != nil {
+		return Workspace{}, err
+	}
 	role, err := s.RequireRole(ctx, workspaceID, actorID, "admin")
 	if err != nil {
 		return Workspace{}, err
 	}
 	name = strings.TrimSpace(name)
 	slug = strings.TrimSpace(strings.ToLower(slug))
-	if name == "" && slug == "" {
+	if name == "" && slug == "" && mcpEnabled == nil {
 		return Workspace{}, ErrInvalidInput
 	}
 
 	var curName, curSlug string
+	var curMCPEnabled bool
 	err = s.pool.QueryRow(ctx, `
-		SELECT name, slug FROM workspaces WHERE id = $1 AND deleted_at IS NULL
-	`, workspaceID).Scan(&curName, &curSlug)
+		SELECT name, slug, mcp_enabled FROM workspaces WHERE id = $1 AND deleted_at IS NULL
+	`, workspaceID).Scan(&curName, &curSlug, &curMCPEnabled)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Workspace{}, ErrNotFound
@@ -434,14 +593,18 @@ func (s *Service) UpdateWorkspace(ctx context.Context, workspaceID, actorID uuid
 	if slug == "" {
 		slug = curSlug
 	}
+	nextMCPEnabled := curMCPEnabled
+	if mcpEnabled != nil {
+		nextMCPEnabled = *mcpEnabled
+	}
 
 	var w Workspace
 	err = s.pool.QueryRow(ctx, `
 		UPDATE workspaces
-		SET name = $2, slug = $3
+		SET name = $2, slug = $3, mcp_enabled = $4
 		WHERE id = $1 AND deleted_at IS NULL
-		RETURNING id, name, slug, created_at
-	`, workspaceID, name, slug).Scan(&w.ID, &w.Name, &w.Slug, &w.CreatedAt)
+		RETURNING id, name, slug, mcp_enabled, created_at
+	`, workspaceID, name, slug, nextMCPEnabled).Scan(&w.ID, &w.Name, &w.Slug, &w.MCPEnabled, &w.CreatedAt)
 	if err != nil {
 		if strings.Contains(err.Error(), "duplicate key") {
 			return Workspace{}, ErrConflict
@@ -453,6 +616,9 @@ func (s *Service) UpdateWorkspace(ctx context.Context, workspaceID, actorID uuid
 }
 
 func (s *Service) DeleteWorkspace(ctx context.Context, workspaceID, actorID uuid.UUID, confirmSlug string) error {
+	if err := RequireSessionOrInternal(ctx); err != nil {
+		return err
+	}
 	if _, err := s.RequireRole(ctx, workspaceID, actorID, "owner"); err != nil {
 		return err
 	}
@@ -482,6 +648,9 @@ func (s *Service) DeleteWorkspace(ctx context.Context, workspaceID, actorID uuid
 }
 
 func (s *Service) UpdateWorkspaceMember(ctx context.Context, workspaceID, actorID, targetUserID uuid.UUID, newRole string) (WorkspaceMember, error) {
+	if err := RequireSessionOrInternal(ctx); err != nil {
+		return WorkspaceMember{}, err
+	}
 	actorRole, err := s.RequireRole(ctx, workspaceID, actorID, "admin")
 	if err != nil {
 		return WorkspaceMember{}, err
@@ -551,6 +720,9 @@ func (s *Service) UpdateWorkspaceMember(ctx context.Context, workspaceID, actorI
 }
 
 func (s *Service) RemoveWorkspaceMember(ctx context.Context, workspaceID, actorID, targetUserID uuid.UUID) error {
+	if err := RequireSessionOrInternal(ctx); err != nil {
+		return err
+	}
 	minRole := "admin"
 	if actorID == targetUserID {
 		minRole = "viewer"
@@ -599,6 +771,9 @@ func (s *Service) RemoveWorkspaceMember(ctx context.Context, workspaceID, actorI
 }
 
 func (s *Service) ListProjects(ctx context.Context, workspaceID, userID uuid.UUID) ([]Project, error) {
+	if err := RequireScope(ctx, ScopeProjectsRead); err != nil {
+		return nil, err
+	}
 	if _, err := s.RequireRole(ctx, workspaceID, userID, "viewer"); err != nil {
 		return nil, err
 	}
@@ -640,6 +815,9 @@ var defaultStatuses = []struct {
 }
 
 func (s *Service) CreateProject(ctx context.Context, workspaceID, userID uuid.UUID, key, name, scale string) (Project, error) {
+	if err := RequireSessionOrInternal(ctx); err != nil {
+		return Project{}, err
+	}
 	if _, err := s.RequireRole(ctx, workspaceID, userID, "admin"); err != nil {
 		return Project{}, err
 	}
@@ -690,6 +868,9 @@ func (s *Service) CreateProject(ctx context.Context, workspaceID, userID uuid.UU
 }
 
 func (s *Service) ListProjectStatuses(ctx context.Context, projectID, userID uuid.UUID) ([]ProjectStatus, error) {
+	if err := RequireScope(ctx, ScopeProjectsRead); err != nil {
+		return nil, err
+	}
 	if _, _, err := s.RequireProjectRole(ctx, projectID, userID, "viewer"); err != nil {
 		return nil, err
 	}
@@ -716,6 +897,9 @@ func (s *Service) ListProjectStatuses(ctx context.Context, projectID, userID uui
 }
 
 func (s *Service) DeleteProjectStatus(ctx context.Context, projectID, statusID, userID uuid.UUID) error {
+	if err := RequireSessionOrInternal(ctx); err != nil {
+		return err
+	}
 	if _, _, err := s.RequireProjectRole(ctx, projectID, userID, "admin"); err != nil {
 		return err
 	}
@@ -763,6 +947,9 @@ func slugify(input string) string {
 }
 
 func (s *Service) UpdateProject(ctx context.Context, projectID, actorID uuid.UUID, name, scale string) (Project, error) {
+	if err := RequireSessionOrInternal(ctx); err != nil {
+		return Project{}, err
+	}
 	if _, _, err := s.RequireProjectRole(ctx, projectID, actorID, "admin"); err != nil {
 		return Project{}, err
 	}
@@ -811,6 +998,9 @@ func (s *Service) UpdateProject(ctx context.Context, projectID, actorID uuid.UUI
 }
 
 func (s *Service) DeleteProject(ctx context.Context, projectID, actorID uuid.UUID) error {
+	if err := RequireSessionOrInternal(ctx); err != nil {
+		return err
+	}
 	if _, _, err := s.RequireProjectRole(ctx, projectID, actorID, "admin"); err != nil {
 		return err
 	}
@@ -827,6 +1017,9 @@ func (s *Service) DeleteProject(ctx context.Context, projectID, actorID uuid.UUI
 }
 
 func (s *Service) CreateProjectStatus(ctx context.Context, projectID, actorID uuid.UUID, name, slug, category, color string, position *int) (ProjectStatus, error) {
+	if err := RequireSessionOrInternal(ctx); err != nil {
+		return ProjectStatus{}, err
+	}
 	if _, _, err := s.RequireProjectRole(ctx, projectID, actorID, "admin"); err != nil {
 		return ProjectStatus{}, err
 	}
@@ -877,6 +1070,9 @@ func (s *Service) CreateProjectStatus(ctx context.Context, projectID, actorID uu
 }
 
 func (s *Service) UpdateProjectStatus(ctx context.Context, projectID, statusID, actorID uuid.UUID, name, category, color *string, position *int) (ProjectStatus, error) {
+	if err := RequireSessionOrInternal(ctx); err != nil {
+		return ProjectStatus{}, err
+	}
 	if _, _, err := s.RequireProjectRole(ctx, projectID, actorID, "admin"); err != nil {
 		return ProjectStatus{}, err
 	}
@@ -936,6 +1132,9 @@ func (s *Service) UpdateProjectStatus(ctx context.Context, projectID, statusID, 
 }
 
 func (s *Service) ReorderProjectStatuses(ctx context.Context, projectID, actorID uuid.UUID, statusIDs []uuid.UUID) ([]ProjectStatus, error) {
+	if err := RequireSessionOrInternal(ctx); err != nil {
+		return nil, err
+	}
 	if _, _, err := s.RequireProjectRole(ctx, projectID, actorID, "admin"); err != nil {
 		return nil, err
 	}

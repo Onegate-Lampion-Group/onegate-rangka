@@ -29,6 +29,10 @@ func (h *Handler) CreatePresignedUpload(w http.ResponseWriter, r *http.Request) 
 		httpx.WriteError(w, http.StatusForbidden, "Anda tidak memiliki izin mengunggah berkas")
 		return
 	}
+	if err := auth.RequireAnyScope(r.Context(), auth.ScopeDocsWrite, auth.ScopeTasksWrite); err != nil {
+		httpx.WriteError(w, http.StatusForbidden, "Scope token tidak mencukupi")
+		return
+	}
 	var req struct {
 		Filename  string `json:"filename"`
 		MIMEType  string `json:"mime_type"`
@@ -62,6 +66,10 @@ func (h *Handler) Attach(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, err := h.authSvc.RequireRole(r.Context(), wsID, au.ID, "member"); err != nil {
 		httpx.WriteError(w, http.StatusForbidden, "Akses ditolak")
+		return
+	}
+	if err := auth.RequireAnyScope(r.Context(), auth.ScopeDocsWrite, auth.ScopeTasksWrite); err != nil {
+		httpx.WriteError(w, http.StatusForbidden, "Scope token tidak mencukupi")
 		return
 	}
 	attID, err := uuid.Parse(r.PathValue("attachmentId"))
@@ -98,6 +106,10 @@ func (h *Handler) Download(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, err := h.authSvc.RequireRole(r.Context(), wsID, au.ID, "viewer"); err != nil {
 		httpx.WriteError(w, http.StatusForbidden, "Akses ditolak")
+		return
+	}
+	if err := auth.RequireAnyScope(r.Context(), auth.ScopeDocsRead, auth.ScopeTasksRead); err != nil {
+		httpx.WriteError(w, http.StatusForbidden, "Scope token tidak mencukupi")
 		return
 	}
 	attID, err := uuid.Parse(r.PathValue("attachmentId"))
