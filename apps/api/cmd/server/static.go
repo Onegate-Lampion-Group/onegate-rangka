@@ -17,7 +17,11 @@ func spaHandler() http.Handler {
 	}
 	fileServer := http.FileServer(http.FS(sub))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/healthz" {
+		if strings.HasPrefix(r.URL.Path, "/api/") ||
+			r.URL.Path == "/healthz" ||
+			r.URL.Path == "/mcp" ||
+			strings.HasPrefix(r.URL.Path, "/mcp/") ||
+			strings.HasPrefix(r.URL.Path, "/.well-known/") {
 			http.NotFound(w, r)
 			return
 		}

@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rangka/api/internal/auth"
+	"github.com/rangka/api/internal/docs"
 	"github.com/rangka/api/internal/notifications"
 	"github.com/rangka/api/internal/realtime"
 	"github.com/redis/go-redis/v9"
@@ -128,6 +129,7 @@ type CreateTaskInput struct {
 	Title           string
 	DescriptionJSON json.RawMessage
 	DescriptionText string
+	DescriptionMD   string
 	StatusID        *uuid.UUID
 	Priority        string
 	StoryPoints     *int
@@ -141,6 +143,9 @@ type CreateTaskInput struct {
 }
 
 func (s *Service) CreateTask(ctx context.Context, userID uuid.UUID, in CreateTaskInput) (Task, error) {
+	if err := auth.RequireScope(ctx, auth.ScopeTasksWrite); err != nil {
+		return Task{}, err
+	}
 	wsID, _, err := s.authSvc.RequireProjectRole(ctx, in.ProjectID, userID, "member")
 	if err != nil {
 		return Task{}, err
@@ -149,7 +154,20 @@ func (s *Service) CreateTask(ctx context.Context, userID uuid.UUID, in CreateTas
 		in.Priority = "medium"
 	}
 	if len(in.DescriptionJSON) == 0 {
-		in.DescriptionJSON = json.RawMessage(`{"type":"doc","content":[]}`)
+		if strings.TrimSpace(in.DescriptionMD) != "" {
+			converted, err := docs.MarkdownToTiptap(in.DescriptionMD)
+			if err != nil {
+				return Task{}, err
+			}
+			in.DescriptionJSON = converted
+			if strings.TrimSpace(in.DescriptionText) == "" {
+				in.DescriptionText = docs.ExtractPlainText(converted)
+			}
+		} else {
+			in.DescriptionJSON = json.RawMessage(`{"type":"doc","content":[]}`)
+		}
+	} else if strings.TrimSpace(in.DescriptionText) == "" {
+		in.DescriptionText = docs.ExtractPlainText(in.DescriptionJSON)
 	}
 
 	tx, err := s.pool.Begin(ctx)
@@ -206,8 +224,20 @@ func (s *Service) CreateTask(ctx context.Context, userID uuid.UUID, in CreateTas
 	}
 
 	if in.DocLink != nil {
-		sum := sha256.Sum256([]byte(strings.TrimSpace(in.DocLink.BlockText)))
-		hashHex := hex.EncodeToString(sum[:])
+		var hashHex string
+		if in.DocLink.BlockID != nil && strings.TrimSpace(in.DocLink.BlockText) == "" {
+			var docContent json.RawMessage
+			if err := tx.QueryRow(ctx, `SELECT content_json FROM documents WHERE id = $1 AND deleted_at IS NULL`, in.DocLink.DocumentID).Scan(&docContent); err == nil {
+				hashes := docs.ExtractBlockHashes(docContent)
+				if h, ok := hashes[in.DocLink.BlockID.String()]; ok {
+					hashHex = h
+				}
+			}
+		}
+		if hashHex == "" {
+			sum := sha256.Sum256([]byte(strings.TrimSpace(in.DocLink.BlockText)))
+			hashHex = hex.EncodeToString(sum[:])
+		}
 		_, err = tx.Exec(ctx, `
 			INSERT INTO task_doc_links (task_id, document_id, block_id, block_content_hash)
 			VALUES ($1, $2, $3, $4)
@@ -242,6 +272,9 @@ func (s *Service) CreateTask(ctx context.Context, userID uuid.UUID, in CreateTas
 }
 
 func (s *Service) ListTasks(ctx context.Context, projectID, userID uuid.UUID) ([]Task, error) {
+	if err := auth.RequireScope(ctx, auth.ScopeTasksRead); err != nil {
+		return nil, err
+	}
 	if _, _, err := s.authSvc.RequireProjectRole(ctx, projectID, userID, "viewer"); err != nil {
 		return nil, err
 	}
@@ -284,6 +317,7 @@ type UpdateTaskInput struct {
 	Title           *string
 	DescriptionJSON json.RawMessage
 	DescriptionText *string
+	DescriptionMD   *string
 	StatusID        *uuid.UUID
 	SprintID        *uuid.UUID
 	ClearSprint     bool
@@ -295,6 +329,9 @@ type UpdateTaskInput struct {
 }
 
 func (s *Service) UpdateTask(ctx context.Context, taskID, userID uuid.UUID, in UpdateTaskInput) (Task, error) {
+	if err := auth.RequireScope(ctx, auth.ScopeTasksWrite); err != nil {
+		return Task{}, err
+	}
 	var cur Task
 	err := s.pool.QueryRow(ctx, `
 		SELECT id, project_id, sprint_id, parent_task_id, code, title, description_json, description_text,
@@ -320,11 +357,26 @@ func (s *Service) UpdateTask(ctx context.Context, taskID, userID uuid.UUID, in U
 		title = *in.Title
 	}
 	descJSON := cur.DescriptionJSON
+	descText := cur.DescriptionText
 	if len(in.DescriptionJSON) > 0 {
 		descJSON = in.DescriptionJSON
-	}
-	descText := cur.DescriptionText
-	if in.DescriptionText != nil {
+		if in.DescriptionText != nil {
+			descText = *in.DescriptionText
+		} else {
+			descText = docs.ExtractPlainText(descJSON)
+		}
+	} else if in.DescriptionMD != nil {
+		converted, err := docs.MarkdownToTiptap(*in.DescriptionMD)
+		if err != nil {
+			return Task{}, err
+		}
+		descJSON = converted
+		if in.DescriptionText != nil {
+			descText = *in.DescriptionText
+		} else {
+			descText = docs.ExtractPlainText(converted)
+		}
+	} else if in.DescriptionText != nil {
 		descText = *in.DescriptionText
 	}
 	statusID := cur.StatusID
@@ -397,6 +449,9 @@ func (s *Service) UpdateTask(ctx context.Context, taskID, userID uuid.UUID, in U
 }
 
 func (s *Service) SoftDeleteTask(ctx context.Context, taskID, userID uuid.UUID) error {
+	if err := auth.RequireScope(ctx, auth.ScopeTasksWrite); err != nil {
+		return err
+	}
 	var projID uuid.UUID
 	if err := s.pool.QueryRow(ctx, `SELECT project_id FROM tasks WHERE id = $1 AND deleted_at IS NULL`, taskID).Scan(&projID); err != nil {
 		return ErrNotFound
@@ -415,7 +470,49 @@ type TaskDetail struct {
 	Comments   []TaskComment  `json:"comments"`
 }
 
+func (s *Service) GetTaskByID(ctx context.Context, taskID, userID uuid.UUID) (TaskDetail, error) {
+	if err := auth.RequireScope(ctx, auth.ScopeTasksRead); err != nil {
+		return TaskDetail{}, err
+	}
+	var t Task
+	var wsID uuid.UUID
+	err := s.pool.QueryRow(ctx, `
+		SELECT t.id, t.project_id, t.sprint_id, t.parent_task_id, t.code, t.title, t.description_json, t.description_text,
+		       t.status_id, t.priority, t.story_points, t.position, t.assignee_id, t.reporter_id, t.due_date, t.created_at, t.updated_at,
+		       p.workspace_id
+		FROM tasks t
+		JOIN projects p ON p.id = t.project_id
+		WHERE t.id = $1 AND t.deleted_at IS NULL
+	`, taskID).Scan(
+		&t.ID, &t.ProjectID, &t.SprintID, &t.ParentTaskID, &t.Code, &t.Title, &t.DescriptionJSON, &t.DescriptionText,
+		&t.StatusID, &t.Priority, &t.StoryPoints, &t.Position, &t.AssigneeID, &t.ReporterID, &t.DueDate, &t.CreatedAt, &t.UpdatedAt,
+		&wsID,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return TaskDetail{}, ErrNotFound
+		}
+		return TaskDetail{}, err
+	}
+	if _, err := s.authSvc.RequireRole(ctx, wsID, userID, "viewer"); err != nil {
+		return TaskDetail{}, err
+	}
+
+	links, _ := s.ListDocLinksForTask(ctx, t.ID)
+	acts, _ := s.ListActivities(ctx, t.ID)
+	comments, _ := s.ListComments(ctx, t.ID)
+	return TaskDetail{
+		Task:       t,
+		DocLinks:   links,
+		Activities: acts,
+		Comments:   comments,
+	}, nil
+}
+
 func (s *Service) GetTaskByCode(ctx context.Context, code string, userID uuid.UUID) (TaskDetail, error) {
+	if err := auth.RequireScope(ctx, auth.ScopeTasksRead); err != nil {
+		return TaskDetail{}, err
+	}
 	var t Task
 	var wsID uuid.UUID
 	err := s.pool.QueryRow(ctx, `
@@ -476,6 +573,9 @@ func (s *Service) ListDocLinksForTask(ctx context.Context, taskID uuid.UUID) ([]
 }
 
 func (s *Service) ListDocLinksForDocument(ctx context.Context, docID, userID uuid.UUID) ([]TaskDocLink, error) {
+	if err := auth.RequireAnyScope(ctx, auth.ScopeDocsRead, auth.ScopeTasksRead); err != nil {
+		return nil, err
+	}
 	var wsID uuid.UUID
 	if err := s.pool.QueryRow(ctx, `SELECT workspace_id FROM documents WHERE id = $1`, docID).Scan(&wsID); err != nil {
 		return nil, ErrNotFound
@@ -554,6 +654,9 @@ func (s *Service) ListComments(ctx context.Context, taskID uuid.UUID) ([]TaskCom
 }
 
 func (s *Service) AddComment(ctx context.Context, taskID, userID uuid.UUID, parentID *uuid.UUID, body string, mentions []uuid.UUID) (TaskComment, error) {
+	if err := auth.RequireScope(ctx, auth.ScopeTasksWrite); err != nil {
+		return TaskComment{}, err
+	}
 	var projID uuid.UUID
 	var code string
 	if err := s.pool.QueryRow(ctx, `SELECT project_id, code FROM tasks WHERE id = $1 AND deleted_at IS NULL`, taskID).Scan(&projID, &code); err != nil {
@@ -587,6 +690,9 @@ func (s *Service) AddComment(ctx context.Context, taskID, userID uuid.UUID, pare
 
 // Sprint operations
 func (s *Service) ListSprints(ctx context.Context, projectID, userID uuid.UUID) ([]Sprint, error) {
+	if err := auth.RequireAnyScope(ctx, auth.ScopeSprintsRead, auth.ScopeTasksRead); err != nil {
+		return nil, err
+	}
 	if _, _, err := s.authSvc.RequireProjectRole(ctx, projectID, userID, "viewer"); err != nil {
 		return nil, err
 	}
@@ -610,6 +716,9 @@ func (s *Service) ListSprints(ctx context.Context, projectID, userID uuid.UUID) 
 }
 
 func (s *Service) CreateSprint(ctx context.Context, projectID, userID uuid.UUID, name, goal string, capacity int, startDate, endDate *time.Time) (Sprint, error) {
+	if err := auth.RequireScope(ctx, auth.ScopeSprintsWrite); err != nil {
+		return Sprint{}, err
+	}
 	if _, _, err := s.authSvc.RequireProjectRole(ctx, projectID, userID, "member"); err != nil {
 		return Sprint{}, err
 	}
@@ -625,6 +734,9 @@ func (s *Service) CreateSprint(ctx context.Context, projectID, userID uuid.UUID,
 }
 
 func (s *Service) StartSprint(ctx context.Context, sprintID, userID uuid.UUID) (Sprint, error) {
+	if err := auth.RequireScope(ctx, auth.ScopeSprintsWrite); err != nil {
+		return Sprint{}, err
+	}
 	var projID uuid.UUID
 	if err := s.pool.QueryRow(ctx, `SELECT project_id FROM sprints WHERE id = $1`, sprintID).Scan(&projID); err != nil {
 		return Sprint{}, ErrNotFound
@@ -644,6 +756,9 @@ func (s *Service) StartSprint(ctx context.Context, sprintID, userID uuid.UUID) (
 // CompleteSprint closes the sprint, calculates Velocity (done story points),
 // and moves incomplete tasks to nextSprintID (or NULL = Backlog).
 func (s *Service) CompleteSprint(ctx context.Context, sprintID, userID uuid.UUID, nextSprintID *uuid.UUID) (int, error) {
+	if err := auth.RequireScope(ctx, auth.ScopeSprintsWrite); err != nil {
+		return 0, err
+	}
 	var projID uuid.UUID
 	if err := s.pool.QueryRow(ctx, `SELECT project_id FROM sprints WHERE id = $1`, sprintID).Scan(&projID); err != nil {
 		return 0, ErrNotFound
@@ -691,6 +806,9 @@ func (s *Service) CompleteSprint(ctx context.Context, sprintID, userID uuid.UUID
 }
 
 func (s *Service) ListSprintSnapshots(ctx context.Context, sprintID, userID uuid.UUID) ([]SprintSnapshot, error) {
+	if err := auth.RequireAnyScope(ctx, auth.ScopeSprintsRead, auth.ScopeTasksRead); err != nil {
+		return nil, err
+	}
 	var projID uuid.UUID
 	if err := s.pool.QueryRow(ctx, `SELECT project_id FROM sprints WHERE id = $1`, sprintID).Scan(&projID); err != nil {
 		return nil, ErrNotFound

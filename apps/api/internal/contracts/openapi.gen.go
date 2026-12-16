@@ -63,6 +63,84 @@ func (e DocType) Valid() bool {
 	}
 }
 
+// Defines values for MCPAuditStatus.
+const (
+	MCPAuditStatusDenied MCPAuditStatus = "denied"
+	MCPAuditStatusError  MCPAuditStatus = "error"
+	MCPAuditStatusOk     MCPAuditStatus = "ok"
+)
+
+// Valid indicates whether the value is a known member of the MCPAuditStatus enum.
+func (e MCPAuditStatus) Valid() bool {
+	switch e {
+	case MCPAuditStatusDenied:
+		return true
+	case MCPAuditStatusError:
+		return true
+	case MCPAuditStatusOk:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MCPToolMode.
+const (
+	MCPToolModeRead  MCPToolMode = "read"
+	MCPToolModeWrite MCPToolMode = "write"
+)
+
+// Valid indicates whether the value is a known member of the MCPToolMode enum.
+func (e MCPToolMode) Valid() bool {
+	switch e {
+	case MCPToolModeRead:
+		return true
+	case MCPToolModeWrite:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PATScope.
+const (
+	PATScopeDocsRead     PATScope = "docs:read"
+	PATScopeDocsWrite    PATScope = "docs:write"
+	PATScopeGitCiRead    PATScope = "git_ci:read"
+	PATScopeProjectsRead PATScope = "projects:read"
+	PATScopeSearchRead   PATScope = "search:read"
+	PATScopeSprintsRead  PATScope = "sprints:read"
+	PATScopeSprintsWrite PATScope = "sprints:write"
+	PATScopeTasksRead    PATScope = "tasks:read"
+	PATScopeTasksWrite   PATScope = "tasks:write"
+)
+
+// Valid indicates whether the value is a known member of the PATScope enum.
+func (e PATScope) Valid() bool {
+	switch e {
+	case PATScopeDocsRead:
+		return true
+	case PATScopeDocsWrite:
+		return true
+	case PATScopeGitCiRead:
+		return true
+	case PATScopeProjectsRead:
+		return true
+	case PATScopeSearchRead:
+		return true
+	case PATScopeSprintsRead:
+		return true
+	case PATScopeSprintsWrite:
+		return true
+	case PATScopeTasksRead:
+		return true
+	case PATScopeTasksWrite:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for StatusCategory.
 const (
 	StatusCategoryCanceled   StatusCategory = "canceled"
@@ -174,7 +252,7 @@ type AuthResponse struct {
 type CreatePATRequest struct {
 	ExpiresAt   *time.Time         `json:"expires_at,omitempty"`
 	Name        string             `json:"name"`
-	Scopes      *[]string          `json:"scopes,omitempty"`
+	Scopes      *[]PATScope        `json:"scopes,omitempty"`
 	WorkspaceId openapi_types.UUID `json:"workspace_id"`
 }
 
@@ -241,6 +319,49 @@ type LoginRequest struct {
 	Password string              `json:"password"`
 }
 
+// MCPAuditLogEntry defines model for MCPAuditLogEntry.
+type MCPAuditLogEntry struct {
+	CreatedAt   time.Time           `json:"created_at"`
+	DurationMs  int                 `json:"duration_ms"`
+	ErrorCode   string              `json:"error_code"`
+	Id          openapi_types.UUID  `json:"id"`
+	Method      string              `json:"method"`
+	PatId       *openapi_types.UUID `json:"pat_id,omitempty"`
+	Status      MCPAuditStatus      `json:"status"`
+	TokenName   string              `json:"token_name"`
+	TokenPrefix string              `json:"token_prefix"`
+	ToolName    string              `json:"tool_name"`
+	UserId      *openapi_types.UUID `json:"user_id,omitempty"`
+	UserName    string              `json:"user_name"`
+	WorkspaceId openapi_types.UUID  `json:"workspace_id"`
+}
+
+// MCPAuditStatus defines model for MCPAuditStatus.
+type MCPAuditStatus string
+
+// MCPInfoResponse defines model for MCPInfoResponse.
+type MCPInfoResponse struct {
+	AuditLogs        []MCPAuditLogEntry `json:"audit_logs"`
+	Enabled          bool               `json:"enabled"`
+	EndpointPath     string             `json:"endpoint_path"`
+	RateLimitPerMin  int                `json:"rate_limit_per_min"`
+	ServerEnabled    bool               `json:"server_enabled"`
+	Tools            []MCPToolInfo      `json:"tools"`
+	WorkspaceEnabled bool               `json:"workspace_enabled"`
+}
+
+// MCPToolInfo defines model for MCPToolInfo.
+type MCPToolInfo struct {
+	Description    string        `json:"description"`
+	MinRole        WorkspaceRole `json:"min_role"`
+	Mode           MCPToolMode   `json:"mode"`
+	Name           string        `json:"name"`
+	RequiredScopes []string      `json:"required_scopes"`
+}
+
+// MCPToolMode defines model for MCPToolMode.
+type MCPToolMode string
+
 // PAT defines model for PAT.
 type PAT struct {
 	CreatedAt   time.Time          `json:"created_at"`
@@ -248,11 +369,14 @@ type PAT struct {
 	Id          openapi_types.UUID `json:"id"`
 	LastUsedAt  *time.Time         `json:"last_used_at,omitempty"`
 	Name        string             `json:"name"`
-	Scopes      []string           `json:"scopes"`
+	Scopes      []PATScope         `json:"scopes"`
 	Token       *string            `json:"token,omitempty"`
 	TokenPrefix string             `json:"token_prefix"`
 	WorkspaceId openapi_types.UUID `json:"workspace_id"`
 }
+
+// PATScope defines model for PATScope.
+type PATScope string
 
 // Project defines model for Project.
 type Project struct {
@@ -317,6 +441,23 @@ type Task struct {
 // TaskPriority defines model for TaskPriority.
 type TaskPriority string
 
+// TestMCPRequest defines model for TestMCPRequest.
+type TestMCPRequest struct {
+	Pat *string `json:"pat,omitempty"`
+}
+
+// TestMCPResponse defines model for TestMCPResponse.
+type TestMCPResponse struct {
+	Message         string `json:"message"`
+	Ok              bool   `json:"ok"`
+	PromptsCount    int    `json:"prompts_count"`
+	ProtocolVersion string `json:"protocol_version"`
+	ResourcesCount  int    `json:"resources_count"`
+	ServerName      string `json:"server_name"`
+	ServerVersion   string `json:"server_version"`
+	ToolsCount      int    `json:"tools_count"`
+}
+
 // UpdateProjectRequest defines model for UpdateProjectRequest.
 type UpdateProjectRequest struct {
 	Name            *string          `json:"name,omitempty"`
@@ -338,8 +479,9 @@ type UpdateWorkspaceMemberRequest struct {
 
 // UpdateWorkspaceRequest defines model for UpdateWorkspaceRequest.
 type UpdateWorkspaceRequest struct {
-	Name *string `json:"name,omitempty"`
-	Slug *string `json:"slug,omitempty"`
+	McpEnabled *bool   `json:"mcp_enabled,omitempty"`
+	Name       *string `json:"name,omitempty"`
+	Slug       *string `json:"slug,omitempty"`
 }
 
 // User defines model for User.
@@ -353,20 +495,22 @@ type User struct {
 
 // Workspace defines model for Workspace.
 type Workspace struct {
-	CreatedAt time.Time          `json:"created_at"`
-	Id        openapi_types.UUID `json:"id"`
-	Name      string             `json:"name"`
-	Role      *WorkspaceRole     `json:"role,omitempty"`
-	Slug      string             `json:"slug"`
+	CreatedAt  time.Time          `json:"created_at"`
+	Id         openapi_types.UUID `json:"id"`
+	McpEnabled *bool              `json:"mcp_enabled,omitempty"`
+	Name       string             `json:"name"`
+	Role       *WorkspaceRole     `json:"role,omitempty"`
+	Slug       string             `json:"slug"`
 }
 
 // WorkspaceMember defines model for WorkspaceMember.
 type WorkspaceMember struct {
-	CreatedAt time.Time           `json:"created_at"`
-	Email     openapi_types.Email `json:"email"`
-	Name      string              `json:"name"`
-	Role      WorkspaceRole       `json:"role"`
-	UserId    openapi_types.UUID  `json:"user_id"`
+	CreatedAt  time.Time           `json:"created_at"`
+	Email      openapi_types.Email `json:"email"`
+	McpEnabled *bool               `json:"mcp_enabled,omitempty"`
+	Name       string              `json:"name"`
+	Role       WorkspaceRole       `json:"role"`
+	UserId     openapi_types.UUID  `json:"user_id"`
 }
 
 // WorkspaceRole defines model for WorkspaceRole.
@@ -401,6 +545,9 @@ type DeleteWorkspaceJSONRequestBody = DeleteWorkspaceRequest
 
 // UpdateWorkspaceJSONRequestBody defines body for UpdateWorkspace for application/json ContentType.
 type UpdateWorkspaceJSONRequestBody = UpdateWorkspaceRequest
+
+// TestWorkspaceMCPConnectionJSONRequestBody defines body for TestWorkspaceMCPConnection for application/json ContentType.
+type TestWorkspaceMCPConnectionJSONRequestBody = TestMCPRequest
 
 // AddWorkspaceMemberJSONRequestBody defines body for AddWorkspaceMember for application/json ContentType.
 type AddWorkspaceMemberJSONRequestBody = AddWorkspaceMemberRequest

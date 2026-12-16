@@ -83,6 +83,9 @@ func NewService(pool *pgxpool.Pool, rdb *redis.Client, cipher *crypto.Cipher, au
 }
 
 func (s *Service) UpsertGitIntegration(ctx context.Context, projectID, userID uuid.UUID, provider, repoFullName, webhookSecret, accessToken string) (GitIntegration, error) {
+	if err := auth.RequireSessionOrInternal(ctx); err != nil {
+		return GitIntegration{}, err
+	}
 	if _, _, err := s.authSvc.RequireProjectRole(ctx, projectID, userID, "admin"); err != nil {
 		return GitIntegration{}, err
 	}
@@ -107,6 +110,9 @@ func (s *Service) UpsertGitIntegration(ctx context.Context, projectID, userID uu
 }
 
 func (s *Service) UpsertCIIntegration(ctx context.Context, projectID, userID uuid.UUID, provider, baseURL, externalRepoID, apiToken, webhookSecret string) (CIIntegration, error) {
+	if err := auth.RequireSessionOrInternal(ctx); err != nil {
+		return CIIntegration{}, err
+	}
 	if _, _, err := s.authSvc.RequireProjectRole(ctx, projectID, userID, "admin"); err != nil {
 		return CIIntegration{}, err
 	}
@@ -132,6 +138,9 @@ func (s *Service) UpsertCIIntegration(ctx context.Context, projectID, userID uui
 }
 
 func (s *Service) ListProjectIntegrations(ctx context.Context, projectID, userID uuid.UUID) ([]GitIntegration, []CIIntegration, error) {
+	if err := auth.RequireAnyScope(ctx, auth.ScopeProjectsRead, auth.ScopeGitCIRead); err != nil {
+		return nil, nil, err
+	}
 	if _, _, err := s.authSvc.RequireProjectRole(ctx, projectID, userID, "viewer"); err != nil {
 		return nil, nil, err
 	}
@@ -353,7 +362,28 @@ func (s *Service) ProcessWoodpeckerWebhook(ctx context.Context, req *http.Reques
 	return nil
 }
 
+func (s *Service) GetTaskGitAndCIByCode(ctx context.Context, workspaceID uuid.UUID, code string, userID uuid.UUID) (uuid.UUID, []TaskGitLink, []CIPipelineRun, error) {
+	if err := auth.RequireAnyScope(ctx, auth.ScopeGitCIRead, auth.ScopeTasksRead); err != nil {
+		return uuid.Nil, nil, nil, err
+	}
+	var taskID uuid.UUID
+	err := s.pool.QueryRow(ctx, `
+		SELECT t.id
+		FROM tasks t
+		JOIN projects p ON p.id = t.project_id
+		WHERE p.workspace_id = $1 AND UPPER(t.code) = UPPER($2) AND t.deleted_at IS NULL AND p.deleted_at IS NULL
+	`, workspaceID, code).Scan(&taskID)
+	if err != nil {
+		return uuid.Nil, nil, nil, auth.ErrNotFound
+	}
+	gitLinks, runs, err := s.GetTaskGitAndCI(ctx, taskID, userID)
+	return taskID, gitLinks, runs, err
+}
+
 func (s *Service) GetTaskGitAndCI(ctx context.Context, taskID, userID uuid.UUID) ([]TaskGitLink, []CIPipelineRun, error) {
+	if err := auth.RequireAnyScope(ctx, auth.ScopeGitCIRead, auth.ScopeTasksRead); err != nil {
+		return nil, nil, err
+	}
 	var projID uuid.UUID
 	if err := s.pool.QueryRow(ctx, `SELECT project_id FROM tasks WHERE id = $1`, taskID).Scan(&projID); err != nil {
 		return nil, nil, auth.ErrNotFound
@@ -421,6 +451,9 @@ func (s *Service) getWoodpeckerClient(ctx context.Context, runID, userID uuid.UU
 }
 
 func (s *Service) RerunPipeline(ctx context.Context, runID, userID uuid.UUID) error {
+	if err := auth.RequireSessionOrInternal(ctx); err != nil {
+		return err
+	}
 	wp, repoID, pipeID, err := s.getWoodpeckerClient(ctx, runID, userID, "member")
 	if err != nil {
 		return err
@@ -429,6 +462,9 @@ func (s *Service) RerunPipeline(ctx context.Context, runID, userID uuid.UUID) er
 }
 
 func (s *Service) GetPipelineLogs(ctx context.Context, runID, userID uuid.UUID, stepID string) (io.ReadCloser, error) {
+	if err := auth.RequireAnyScope(ctx, auth.ScopeGitCIRead, auth.ScopeTasksRead); err != nil {
+		return nil, err
+	}
 	wp, repoID, pipeID, err := s.getWoodpeckerClient(ctx, runID, userID, "viewer")
 	if err != nil {
 		return nil, err

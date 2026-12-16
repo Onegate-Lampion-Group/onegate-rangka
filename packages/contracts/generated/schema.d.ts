@@ -319,6 +319,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspaceId}/mcp/info": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get workspace MCP configuration, tool catalog, and recent audit logs */
+        get: operations["getWorkspaceMCPInfo"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/mcp/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Test in-process MCP handshake and optional PAT binding */
+        post: operations["testWorkspaceMCPConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -364,6 +398,7 @@ export interface components {
             name: string;
             slug: string;
             role?: components["schemas"]["WorkspaceRole"];
+            mcp_enabled?: boolean;
             /** Format: date-time */
             created_at: string;
         };
@@ -374,6 +409,7 @@ export interface components {
         UpdateWorkspaceRequest: {
             name?: string;
             slug?: string;
+            mcp_enabled?: boolean;
         };
         DeleteWorkspaceRequest: {
             confirm_slug: string;
@@ -385,6 +421,7 @@ export interface components {
             email: string;
             name: string;
             role: components["schemas"]["WorkspaceRole"];
+            mcp_enabled?: boolean;
             /** Format: date-time */
             created_at: string;
         };
@@ -396,6 +433,8 @@ export interface components {
         UpdateWorkspaceMemberRequest: {
             role: components["schemas"]["WorkspaceRole"];
         };
+        /** @enum {string} */
+        PATScope: "docs:read" | "docs:write" | "tasks:read" | "tasks:write" | "search:read" | "sprints:read" | "sprints:write" | "git_ci:read" | "projects:read";
         PAT: {
             /** Format: uuid */
             id: string;
@@ -403,7 +442,7 @@ export interface components {
             workspace_id: string;
             name: string;
             token_prefix: string;
-            scopes: string[];
+            scopes: components["schemas"]["PATScope"][];
             /** Format: date-time */
             expires_at?: string | null;
             /** Format: date-time */
@@ -416,7 +455,7 @@ export interface components {
             /** Format: uuid */
             workspace_id: string;
             name: string;
-            scopes?: string[];
+            scopes?: components["schemas"]["PATScope"][];
             /** Format: date-time */
             expires_at?: string | null;
         };
@@ -531,6 +570,59 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        /** @enum {string} */
+        MCPToolMode: "read" | "write";
+        /** @enum {string} */
+        MCPAuditStatus: "ok" | "error" | "denied";
+        MCPToolInfo: {
+            name: string;
+            description: string;
+            required_scopes: string[];
+            min_role: components["schemas"]["WorkspaceRole"];
+            mode: components["schemas"]["MCPToolMode"];
+        };
+        MCPAuditLogEntry: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            workspace_id: string;
+            /** Format: uuid */
+            pat_id?: string | null;
+            token_name: string;
+            token_prefix: string;
+            /** Format: uuid */
+            user_id?: string | null;
+            user_name: string;
+            method: string;
+            tool_name: string;
+            status: components["schemas"]["MCPAuditStatus"];
+            error_code: string;
+            duration_ms: number;
+            /** Format: date-time */
+            created_at: string;
+        };
+        MCPInfoResponse: {
+            enabled: boolean;
+            server_enabled: boolean;
+            workspace_enabled: boolean;
+            endpoint_path: string;
+            rate_limit_per_min: number;
+            tools: components["schemas"]["MCPToolInfo"][];
+            audit_logs: components["schemas"]["MCPAuditLogEntry"][];
+        };
+        TestMCPRequest: {
+            pat?: string;
+        };
+        TestMCPResponse: {
+            ok: boolean;
+            server_name: string;
+            server_version: string;
+            protocol_version: string;
+            tools_count: number;
+            resources_count: number;
+            prompts_count: number;
+            message: string;
         };
     };
     responses: never;
@@ -1157,6 +1249,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Task"][];
+                };
+            };
+        };
+    };
+    getWorkspaceMCPInfo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MCPInfoResponse"];
+                };
+            };
+        };
+    };
+    testWorkspaceMCPConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["TestMCPRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestMCPResponse"];
                 };
             };
         };
